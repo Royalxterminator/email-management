@@ -1,0 +1,67 @@
+import { useState } from 'react';
+import { Plus } from 'lucide-react';
+import api, { errMsg, fdate } from '../api';
+import { useApp } from '../context';
+import { Badge, Empty, ErrorBox, Field, Modal, Pager, Spinner, useFetch } from '../components/ui';
+
+export default function AdminBuyers() {
+  const { toast } = useApp();
+  const [page, setPage] = useState(1);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const { data, loading, error, reload } = useFetch('/buyers', { page, q: q || undefined });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">Buyers</h1>
+        <div className="flex gap-2">
+          <input className="input !w-56" placeholder="Search code, name, username" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+          <button className="btn-primary" onClick={() => setOpen(true)}><Plus className="h-4 w-4" />New buyer</button>
+        </div>
+      </div>
+      <div className="card overflow-x-auto">
+        {loading ? <Spinner /> : error ? <div className="p-4"><ErrorBox message={error} onRetry={reload} /></div> : data.items.length === 0 ? <Empty title="No buyers found" hint="Create the first buyer account." /> : (
+          <>
+            <table className="w-full">
+              <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">ID</th><th className="th">Name</th><th className="th">Username</th><th className="th">Active sets</th><th className="th">Status</th><th className="th">Created</th></tr></thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {data.items.map((b) => (
+                  <tr key={b.id}><td className="td font-mono">{b.buyerCode}</td><td className="td">{b.name}</td><td className="td">{b.username}</td><td className="td">{b.activeSets}</td>
+                    <td className="td"><Badge value={b.isActive ? 'ACTIVE' : 'REJECTED'} /></td><td className="td">{fdate(b.createdAt)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <Pager page={data.page} limit={data.limit} total={data.total} onPage={setPage} />
+          </>
+        )}
+      </div>
+      {open && <NewBuyer onClose={() => setOpen(false)} onDone={(b) => { toast(`Created ${b.buyerCode}`); setOpen(false); reload(); }} />}
+    </div>
+  );
+}
+
+function NewBuyer({ onClose, onDone }) {
+  const [f, setF] = useState({ name: '', username: '', password: '', phone: '' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const submit = async (e) => {
+    e.preventDefault(); setBusy(true); setErr('');
+    try { const { data } = await api.post('/buyers', { ...f, phone: f.phone || undefined }); onDone(data); }
+    catch (er) { const d = er.response?.data?.error?.details; setErr(Array.isArray(d) ? d.map((x) => `${x.path}: ${x.message}`).join('; ') : errMsg(er)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal title="New buyer" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        {err && <div className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700 dark:bg-rose-950/40">{err}</div>}
+        <Field label="Full name"><input className="input" required value={f.name} onChange={set('name')} /></Field>
+        <Field label="Username"><input className="input" required value={f.username} onChange={set('username')} /></Field>
+        <Field label="Temporary password (buyer must change it at first login)"><input className="input" type="text" required minLength={10} value={f.password} onChange={set('password')} /></Field>
+        <Field label="Phone (optional)"><input className="input" value={f.phone} onChange={set('phone')} /></Field>
+        <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>{busy ? 'Creating…' : 'Create buyer'}</button></div>
+      </form>
+    </Modal>
+  );
+}

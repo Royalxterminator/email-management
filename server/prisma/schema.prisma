@@ -1,0 +1,357 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  url      = env("DATABASE_URL")
+  provider = "postgresql"
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  BUYER
+}
+
+enum InventoryStatus {
+  AVAILABLE
+  ASSIGNED
+  HOLD
+  WIPED
+  ISSUE
+}
+
+enum PaymentStatus {
+  PENDING
+  SUBMITTED
+  VERIFIED
+  REJECTED
+}
+
+enum AllocationState {
+  ACTIVE // locked by a SUBMITTED payment
+  FINAL // payment verified
+  RELEASED // payment rejected
+}
+
+enum MovementType {
+  CREATED
+  ASSIGNED
+  UNASSIGNED
+  TO_HOLD
+  TO_WIPED
+  TO_ISSUE
+  REASSIGNED
+  REPLACED
+  RESTORED
+  STATUS_CHANGE
+}
+
+enum IssueCategory {
+  ACCESS_PROBLEM
+  RENEWAL_PROBLEM
+  SERVICE_UNAVAILABLE
+  ACCOUNT_RELATED
+  OTHER
+}
+
+enum IssueStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  REJECTED
+}
+
+enum NotificationChannel {
+  IN_APP
+  TELEGRAM
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum ResetStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+
+model User {
+  id                 String    @id @default(uuid())
+  username           String    @unique
+  passwordHash       String
+  role               Role
+  name               String
+  isActive           Boolean   @default(true)
+  mustChangePassword Boolean   @default(false)
+  tokenVersion       Int       @default(0)
+  failedLogins       Int       @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  deletedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  buyerProfile    BuyerProfile?
+  telegramAccount TelegramAccount?
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+  resetRequests   PasswordResetRequest[]
+
+  @@index([role])
+}
+
+model BuyerProfile {
+  id        String    @id @default(uuid())
+  userId    String    @unique
+  buyerCode String    @unique // BUY001
+  phone     String?
+  notes     String?
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user        User             @relation(fields: [userId], references: [id])
+  assignments BuyerAssignment[]
+  payments    Payment[]
+  issues      Issue[]
+}
+
+model Service {
+  id                String   @id @default(uuid())
+  name              String   @unique
+  defaultPrice      Decimal  @db.Decimal(12, 2)
+  billingPeriodDays Int      @default(30)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+
+  inventory Inventory[]
+}
+
+model Inventory {
+  id             String          @id @default(uuid())
+  inventoryCode  String          @unique // INV-000001
+  serviceId      String
+  internalRef    String // non-sensitive reference
+  credentialEnc  String? // AES-256-GCM ciphertext (base64); null when wiped
+  credentialIv   String?
+  credentialTag  String?
+  purchaseDate   DateTime        @db.Date
+  sellingPrice   Decimal         @db.Decimal(12, 2)
+  status         InventoryStatus @default(AVAILABLE)
+  remarks        String?
+  createdById    String?
+  deletedAt      DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  service     Service           @relation(fields: [serviceId], references: [id])
+  assignments BuyerAssignment[]
+  movements   StockMovement[]
+  issues      Issue[]
+
+  @@index([status])
+  @@index([serviceId])
+}
+
+model BuyerAssignment {
+  id              String    @id @default(uuid())
+  inventoryId     String
+  buyerId         String
+  assignedById    String
+  assignedAt      DateTime  @default(now())
+  price           Decimal   @db.Decimal(12, 2) // amount due per billing period
+  billingDays     Int
+  renewalDate     DateTime  @db.Date // IST calendar date
+  paidThrough     DateTime? @db.Date // null until the first payment is verified
+  lastPaymentDate DateTime?
+  endedAt         DateTime? // null => the active assignment
+  endReason       String?
+  replacesId      String?
+
+  inventory   Inventory            @relation(fields: [inventoryId], references: [id])
+  buyer       BuyerProfile         @relation(fields: [buyerId], references: [id])
+  allocations PaymentAllocation[]
+  periods     SubscriptionPeriod[]
+
+  // Partial unique index "one active assignment per inventory item" is created in the SQL migration.
+  @@index([buyerId, endedAt])
+  @@index([renewalDate])
+  @@index([inventoryId])
+}
+
+model SubscriptionPeriod {
+  id           String   @id @default(uuid())
+  assignmentId String
+  paymentId    String
+  periodStart  DateTime @db.Date
+  periodEnd    DateTime @db.Date
+  createdAt    DateTime @default(now())
+
+  assignment BuyerAssignment @relation(fields: [assignmentId], references: [id])
+  payment    Payment         @relation(fields: [paymentId], references: [id])
+
+  @@unique([assignmentId, paymentId])
+}
+
+model Payment {
+  id             String        @id @default(uuid())
+  paymentCode    String        @unique // PAY-000001
+  buyerId        String
+  amount         Decimal       @db.Decimal(12, 2)
+  paymentDate    DateTime      @db.Date
+  method         String
+  txnRef         String?
+  proofPath      String?
+  status         PaymentStatus @default(SUBMITTED)
+  idempotencyKey String
+  rejectReason   String?
+  verifiedById   String?
+  verifiedAt     DateTime?
+  createdAt      DateTime      @default(now())
+
+  buyer       BuyerProfile         @relation(fields: [buyerId], references: [id])
+  allocations PaymentAllocation[]
+  periods     SubscriptionPeriod[]
+
+  @@unique([buyerId, idempotencyKey])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model PaymentAllocation {
+  id           String          @id @default(uuid())
+  paymentId    String
+  assignmentId String
+  amount       Decimal         @db.Decimal(12, 2)
+  state        AllocationState @default(ACTIVE)
+  createdAt    DateTime        @default(now())
+
+  payment    Payment         @relation(fields: [paymentId], references: [id])
+  assignment BuyerAssignment @relation(fields: [assignmentId], references: [id])
+
+  @@unique([paymentId, assignmentId])
+  @@index([assignmentId, state])
+  // Partial unique index (one ACTIVE allocation per assignment) + CHECK (amount > 0) live in the SQL migration.
+}
+
+model StockMovement {
+  id            String       @id @default(uuid())
+  inventoryId   String
+  type          MovementType
+  fromStatus    InventoryStatus?
+  toStatus      InventoryStatus?
+  buyerId       String?
+  assignmentId  String?
+  relatedMovementId String? // links replacement <-> original
+  actorId       String?
+  reason        String?
+  createdAt     DateTime     @default(now())
+
+  inventory Inventory @relation(fields: [inventoryId], references: [id])
+
+  @@index([inventoryId, createdAt])
+}
+
+model Issue {
+  id            String        @id @default(uuid())
+  issueCode     String        @unique
+  buyerId       String
+  inventoryId   String
+  category      IssueCategory
+  description   String
+  status        IssueStatus   @default(OPEN)
+  assignedAdminId String?
+  resolutionNotes String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  buyer     BuyerProfile @relation(fields: [buyerId], references: [id])
+  inventory Inventory    @relation(fields: [inventoryId], references: [id])
+}
+
+model Notification {
+  id        String              @id @default(uuid())
+  userId    String
+  channel   NotificationChannel @default(IN_APP)
+  title     String
+  body      String
+  status    DeliveryStatus      @default(PENDING)
+  attempts  Int                 @default(0)
+  lastError String?
+  readAt    DateTime?
+  createdAt DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, readAt])
+  @@index([status, channel])
+}
+
+model ReminderLog {
+  id           String              @id @default(uuid())
+  assignmentId String
+  renewalDate  DateTime            @db.Date
+  reminderType String
+  recipientId  String
+  channel      NotificationChannel
+  sentAt       DateTime            @default(now())
+
+  @@unique([assignmentId, renewalDate, reminderType, recipientId, channel])
+}
+
+model TelegramAccount {
+  id         String   @id @default(uuid())
+  userId     String   @unique
+  telegramId String   @unique
+  linkedAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model TelegramLinkCode {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  action     String
+  entityType String?
+  entityId   String?
+  metadata   Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([action])
+  @@index([createdAt])
+  @@index([entityType, entityId])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model PasswordResetRequest {
+  id          String      @id @default(uuid())
+  userId      String
+  status      ResetStatus @default(PENDING)
+  codeHash    String?
+  codeExpires DateTime?
+  attempts    Int         @default(0)
+  handledById String?
+  createdAt   DateTime    @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
