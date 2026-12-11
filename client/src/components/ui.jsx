@@ -88,7 +88,15 @@ function addDaysStr(dateStr, days) {
 export function ThreeMonthStrip({ months, editable = false, busyMonth = null, onChangeMonth }) {
   const [openMonth, setOpenMonth] = useState(null);
   const [paidPrompt, setPaidPrompt] = useState(null); // { m, fromDate, toDate }
+  const [pageOffset, setPageOffset] = useState(0); // 0 = latest 3 months, 1 = 3 months before that, etc.
+  const [showAll, setShowAll] = useState(false);
   if (!months?.length) return null;
+
+  const total = months.length;
+  const maxOffset = Math.max(0, Math.ceil(total / 3) - 1);
+  const endIdx = Math.max(3, total - pageOffset * 3);
+  const startIdx = Math.max(0, endIdx - 3);
+  const visibleMonths = showAll ? months : months.slice(startIdx, endIdx);
 
   const pick = async (m, target) => {
     setOpenMonth(null);
@@ -112,12 +120,44 @@ export function ThreeMonthStrip({ months, editable = false, busyMonth = null, on
 
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Last 3 months payment status</div>
-        {editable && <span className="text-[11px] text-slate-400">Click any month to edit</span>}
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Monthly payment status {showAll ? `(last ${total} months)` : ''}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {!showAll && total > 3 && (
+            <>
+              <button
+                type="button"
+                className="btn-ghost !px-2 !py-0.5 text-[11px]"
+                disabled={pageOffset >= maxOffset}
+                onClick={() => setPageOffset((p) => Math.min(maxOffset, p + 1))}
+              >
+                ← Older
+              </button>
+              <button
+                type="button"
+                className="btn-ghost !px-2 !py-0.5 text-[11px]"
+                disabled={pageOffset <= 0}
+                onClick={() => setPageOffset((p) => Math.max(0, p - 1))}
+              >
+                Newer →
+              </button>
+            </>
+          )}
+          {total > 3 && (
+            <button
+              type="button"
+              className="btn-ghost !px-2 !py-0.5 text-[11px]"
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? 'Show 3' : `All ${total}`}
+            </button>
+          )}
+        </div>
       </div>
       <div className="grid grid-cols-3 gap-2">
-        {months.map((m) => {
+        {visibleMonths.map((m) => {
           const isPaid = m.status === 'PAID';
           const isPending = m.status === 'PENDING';
           const box = isPaid
@@ -149,6 +189,11 @@ export function ThreeMonthStrip({ months, editable = false, busyMonth = null, on
               {isPaid && m.periodStart && m.periodEnd && (
                 <div className="mt-0.5 text-[10px] opacity-75">
                   {fdate(m.periodStart)} – {fdate(m.periodEnd)}
+                </div>
+              )}
+              {isPaid && m.verifiedAt && (
+                <div className="mt-0.5 text-[10px] opacity-70">
+                  Paid on {fdate(m.verifiedAt)}
                 </div>
               )}
               {isOpen && (
