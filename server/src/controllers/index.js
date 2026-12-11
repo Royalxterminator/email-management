@@ -67,7 +67,7 @@ export const paymentCtl = {
     res.json(paged(r.items, r.total, p));
   },
   get: async (req, res) => res.json(await pay.getPayment(req.params.id)),
-  verify: async (req, res) => res.json(await pay.verifyPayment(req.user, req.params.id, ip(req))),
+  verify: async (req, res) => res.json(await pay.verifyPayment(req.user, req.params.id, ip(req), req.body)),
   unverify: async (req, res) => res.json(await pay.unverifyPayment(req.user, req.params.id, ip(req))),
   reject: async (req, res) => res.json(await pay.rejectPayment(req.user, req.params.id, req.body.reason, ip(req))),
 };

@@ -49,6 +49,13 @@ export const submitPaymentBody = z.object({
 });
 export const paymentQuery = paging.extend({ status: z.enum(['PENDING', 'SUBMITTED', 'VERIFIED', 'REJECTED']).optional() });
 export const rejectBody = z.object({ reason: z.string().trim().min(3).max(300) });
+export const verifyPaymentBody = z.object({
+  fromDate: dateStr.optional(),
+  toDate: dateStr.optional(),
+}).refine((d) => !d.fromDate || !d.toDate || d.toDate >= d.fromDate, {
+  message: 'End date must be on or after start date',
+  path: ['toDate'],
+});
 export const buyerAssignmentParam = z.object({ assignmentId: z.string().uuid() });
 
 export const bulkAssignBody = z.object({

@@ -2,26 +2,60 @@ import { prisma, Decimal } from '../lib/prisma.js';
 import { audit } from '../lib/audit.js';
 import { nextCode } from '../lib/codes.js';
 import { AppError, badRequest, conflict, notFound } from '../lib/errors.js';
-import { addDays, fromDateOnly, istDateString, todayIST, toDateOnly } from '../lib/dates.js';
+import { addDays, diffDays, fromDateOnly, istDateString, todayIST, toDateOnly } from '../lib/dates.js';
 import { getSetting } from '../lib/settings.js';
 import { computeAdvance, computeLastThreeMonths, isPayable, renewalStatus } from '../lib/renewal.js';
 import { notifyAdmins, notifyUsers } from './notificationService.js';
 
 const paymentInclude = {
   buyer: { select: { id: true, buyerCode: true, user: { select: { name: true } } } },
-  allocations: { include: { assignment: { select: { id: true, inventory: { select: { id: true, inventoryCode: true, service: { select: { name: true } } } } } } } },
+  allocations: {
+    include: {
+      assignment: {
+        select: {
+          id: true, paidThrough: true, billingDays: true,
+          inventory: { select: { id: true, inventoryCode: true, service: { select: { name: true } } } },
+        },
+      },
+    },
+  },
 };
 
 export function presentPayment(p) {
+  const chosenStart = p.paymentDate ? fromDateOnly(p.paymentDate) : null;
+  const sets = p.allocations?.map((a) => {
+    const days = a.billingDays ?? a.assignment.billingDays ?? 30;
+    const expectedStart = a.assignment.paidThrough ? fromDateOnly(a.assignment.paidThrough) : null;
+    const dateDiffDays = p.status === 'SUBMITTED' && expectedStart && chosenStart
+      ? diffDays(chosenStart, expectedStart)
+      : 0;
+    return {
+      assignmentId: a.assignmentId,
+      inventoryId: a.assignment.inventory.id,
+      amount: a.amount,
+      state: a.state,
+      billingDays: days,
+      inventoryCode: a.assignment.inventory.inventoryCode,
+      service: a.assignment.inventory.service.name,
+      expectedStartDate: expectedStart,
+      chosenStartDate: chosenStart,
+      chosenEndDate: chosenStart ? addDays(chosenStart, days) : null,
+      dateDiffDays,
+    };
+  });
+  const dateWarning = sets?.find((s) => s.dateDiffDays !== 0) || null;
   return {
     id: p.id, paymentCode: p.paymentCode, amount: p.amount, paymentDate: p.paymentDate, method: p.method,
     txnRef: p.txnRef, status: p.status, rejectReason: p.rejectReason, verifiedAt: p.verifiedAt,
     verifiedById: p.verifiedById, createdAt: p.createdAt,
     buyer: p.buyer && { id: p.buyer.id, buyerCode: p.buyer.buyerCode, name: p.buyer.user.name },
-    sets: p.allocations?.map((a) => ({
-      assignmentId: a.assignmentId, inventoryId: a.assignment.inventory.id, amount: a.amount, state: a.state,
-      inventoryCode: a.assignment.inventory.inventoryCode, service: a.assignment.inventory.service.name,
-    })),
+    sets,
+    dateWarning: dateWarning ? {
+      inventoryCode: dateWarning.inventoryCode,
+      expectedStartDate: dateWarning.expectedStartDate,
+      chosenStartDate: dateWarning.chosenStartDate,
+      diffDays: dateWarning.dateDiffDays,
+    } : null,
   };
 }
 
@@ -91,15 +125,23 @@ export async function submitPayment(buyer, input, ip) {
       },
       include: paymentInclude,
     });
-    await audit(buyer.userId, 'PAYMENT_SUBMITTED', 'Payment', payment.id, { paymentCode, amount: total.toFixed(2), sets: ids.length, billingDays: billingDays ?? null }, ip, tx);
-    await notifyAdmins('Payment submitted', `${buyer.buyerCode} submitted ${paymentCode} for $${total.toFixed(2)}`, tx);
+    const shifted = assignments
+      .filter((a) => a.paidThrough)
+      .map((a) => ({ code: a.inventory.inventoryCode, expected: fromDateOnly(a.paidThrough), diff: diffDays(effectiveDate, fromDateOnly(a.paidThrough)) }))
+      .find((x) => x.diff !== 0);
+    const shiftNote = shifted
+      ? ` ⚠️ Date shifted by ${shifted.diff > 0 ? `+${shifted.diff}` : shifted.diff} day(s) (expected ${shifted.expected}, buyer chose ${effectiveDate})`
+      : '';
+    await audit(buyer.userId, 'PAYMENT_SUBMITTED', 'Payment', payment.id, { paymentCode, amount: total.toFixed(2), sets: ids.length, billingDays: billingDays ?? null, dateShift: shifted?.diff ?? 0 }, ip, tx);
+    await notifyAdmins('Payment submitted', `${buyer.buyerCode} submitted ${paymentCode} for $${total.toFixed(2)}${shiftNote}`, tx);
     return { payment, replayed: false };
   });
   return { payment: presentPayment(result.payment), replayed: result.replayed };
 }
 
 /** Admin verifies a payment. Idempotent and safe under concurrency via FOR UPDATE on the payment row. */
-export async function verifyPayment(admin, paymentId, ip) {
+export async function verifyPayment(admin, paymentId, ip, overrides = {}) {
+  const { fromDate, toDate } = overrides || {};
   return prisma.$transaction(async (tx) => {
     const locked = await tx.$queryRaw`SELECT id, status FROM "Payment" WHERE id = ${paymentId} FOR UPDATE`;
     if (!locked.length) throw notFound('Payment not found');
@@ -113,14 +155,21 @@ export async function verifyPayment(admin, paymentId, ip) {
     await tx.$queryRaw`SELECT id FROM "BuyerAssignment" WHERE id = ANY(${allocs.map((a) => a.assignmentId)}::text[]) FOR UPDATE`;
 
     const payRow = await tx.payment.findUnique({ where: { id: paymentId }, select: { paymentDate: true } });
-    const payDateStr = fromDateOnly(payRow.paymentDate);
+    const payDateStr = fromDate || fromDateOnly(payRow.paymentDate);
 
     for (const al of allocs) {
       const a = await tx.buyerAssignment.findUnique({ where: { id: al.assignmentId } });
       let periodStart;
       let periodEnd;
       let newRenewalDate;
-      if (al.billingDays && payDateStr) {
+      let effectiveDays = al.billingDays;
+      if (fromDate && toDate) {
+        periodStart = fromDate;
+        periodEnd = toDate;
+        effectiveDays = Math.max(1, diffDays(toDate, fromDate));
+        const existingPaid = a.paidThrough ? fromDateOnly(a.paidThrough) : null;
+        newRenewalDate = existingPaid && existingPaid > periodEnd ? existingPaid : periodEnd;
+      } else if (al.billingDays && payDateStr) {
         periodStart = payDateStr;
         periodEnd = addDays(payDateStr, al.billingDays);
         const existingPaid = a.paidThrough ? fromDateOnly(a.paidThrough) : null;
@@ -138,11 +187,20 @@ export async function verifyPayment(admin, paymentId, ip) {
       } });
       await tx.buyerAssignment.update({ where: { id: a.id }, data: {
         renewalDate: toDateOnly(newRenewalDate), paidThrough: nextPaidThrough, lastPaymentDate: now,
-        ...(al.billingDays ? { billingDays: al.billingDays } : {}),
+        ...(effectiveDays ? { billingDays: effectiveDays } : {}),
       } });
-      await tx.paymentAllocation.update({ where: { id: al.id }, data: { state: 'FINAL' } });
+      await tx.paymentAllocation.update({
+        where: { id: al.id },
+        data: { state: 'FINAL', ...(effectiveDays ? { billingDays: effectiveDays } : {}) },
+      });
     }
-    await tx.payment.update({ where: { id: paymentId }, data: { status: 'VERIFIED', verifiedById: admin.id, verifiedAt: now } });
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        status: 'VERIFIED', verifiedById: admin.id, verifiedAt: now,
+        ...(fromDate ? { paymentDate: toDateOnly(fromDate) } : {}),
+      },
+    });
     const payment = await load();
     await audit(admin.id, 'PAYMENT_VERIFIED', 'Payment', paymentId, { paymentCode: payment.paymentCode, amount: payment.amount.toString() }, ip, tx);
     const buyerUser = await tx.buyerProfile.findUnique({ where: { id: payment.buyerId }, select: { userId: true } });
@@ -304,7 +362,7 @@ export async function buyerSets(buyerId) {
       assignmentId: a.id, inventoryCode: a.inventory.inventoryCode, items, emails: items.map((i) => i.email),
       emailCount, service: a.inventory.service.name,
       inventoryStatus: a.inventory.status, price: a.price, totalAmount, billingDays: a.billingDays, renewalDate: a.renewalDate, lastPaymentDate: a.lastPaymentDate,
-      paidThrough: a.paidThrough, locked, payable, billingStatus,
+      paidThrough: a.paidThrough, expectedStartDate: paidUntil || today, locked, payable, billingStatus,
       pendingPayment: activeAlloc ? {
         paymentCode: activeAlloc.payment.paymentCode,
         paymentDate: activeAlloc.payment.paymentDate,

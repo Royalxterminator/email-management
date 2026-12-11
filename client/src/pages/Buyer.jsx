@@ -202,7 +202,7 @@ function BuyerSetModal({ set, highlight = '', onClose, onReload }) {
   const [addEmailsText, setAddEmailsText] = useState('');
   const [emailQuery, setEmailQuery] = useState(highlight || '');
   const [showPay, setShowPay] = useState(false);
-  const [payDate, setPayDate] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const [payDate, setPayDate] = useState(() => set.expectedStartDate || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
   const [payDays, setPayDays] = useState(() => String(set.billingDays || 30));
   const payKeyRef = useRef(uuid());
   const [busy, setBusy] = useState(false);

@@ -101,7 +101,7 @@ export function ThreeMonthStrip({ months, editable = false, busyMonth = null, on
 
   const pick = async (m, target) => {
     setOpenMonth(null);
-    if (target === 'PAID') {
+    if (target === 'PAID' && !m.pendingVerification) {
       const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
       const fromDate = today.slice(0, 7) === m.month ? today : `${m.month}-01`;
       setPaidPrompt({ m, fromDate, toDate: addDaysStr(fromDate, 30) });

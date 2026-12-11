@@ -45,7 +45,7 @@ a.post('/inventory/:id/items/:itemId/status', v({ params: S.setItemParam, body: 
 a.post('/inventory/:id/items/:itemId/replace', v({ params: S.setItemParam, body: S.replaceSetEmailBody }), h(inventoryCtl.replaceEmail));
 a.get('/payments', v({ query: S.paymentQuery }), h(paymentCtl.list));
 a.get('/payments/:id', v({ params: S.idParam }), h(paymentCtl.get));
-a.post('/payments/:id/verify', paymentLimiter, v({ params: S.idParam }), h(paymentCtl.verify));
+a.post('/payments/:id/verify', paymentLimiter, v({ params: S.idParam, body: S.verifyPaymentBody }), h(paymentCtl.verify));
 a.post('/payments/:id/unverify', paymentLimiter, v({ params: S.idParam }), h(paymentCtl.unverify));
 a.post('/payments/:id/reject', paymentLimiter, v({ params: S.idParam, body: S.rejectBody }), h(paymentCtl.reject));
 a.get('/notifications', h(adminNotifCtl.list));

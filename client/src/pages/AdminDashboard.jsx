@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, CheckCheck, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCheck, X } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Spinner, ErrorBox, Stat, Badge, Empty, Modal, useFetch } from '../components/ui';
 import api, { errMsg, fdate, fdt, inr } from '../api';
@@ -242,6 +242,12 @@ function PendingVerificationModal({ onClose, onChanged }) {
                   <div className="text-xs text-slate-500">
                     Date: <b>{fdate(p.paymentDate)}</b> · Amount: <b className="text-slate-800 dark:text-slate-100">{inr(p.amount)}</b>
                   </div>
+                  {p.dateWarning && (
+                    <div className="mt-1 flex items-center gap-1.5 rounded border border-rose-400 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 dark:border-rose-500/50 dark:bg-rose-950/50 dark:text-rose-200">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      Date changed by {p.dateWarning.diffDays > 0 ? `+${p.dateWarning.diffDays}` : p.dateWarning.diffDays}d (expected {fdate(p.dateWarning.expectedStartDate)}, buyer chose {fdate(p.dateWarning.chosenStartDate)})
+                    </div>
+                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
