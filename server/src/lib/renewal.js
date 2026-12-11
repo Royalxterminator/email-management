@@ -66,7 +66,7 @@ export function computeLastThreeMonths({ today, purchaseDate, allocations = [], 
     months.push({ key, label: `${MONTH_NAMES[m - 1]} ${y}` });
   }
 
-  const startMonth = purchaseDate ? fromDateOnly(purchaseDate).slice(0, 7) : months[0].key;
+  const startMonth = startCandidates.length ? startCandidates.sort()[0] : months[0].key;
 
   return months.map(({ key, label }) => {
     const matching = allocations.filter((al) => {
