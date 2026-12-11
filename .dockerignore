@@ -1,0 +1,11 @@
+node_modules
+client/node_modules
+server/node_modules
+client/dist
+.env
+.env.test
+server/.env
+server/.env.test
+.git
+*.log
+.DS_Store

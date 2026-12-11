@@ -3,10 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
-    "build": "npm --prefix client install && npm --prefix client run build && npm --prefix server install && npm --prefix server exec prisma generate",
+    "build": "npm --prefix client install --include=dev && npm --prefix client run build && npm --prefix server install --include=dev && npm --prefix server exec prisma generate",
     "start": "npm --prefix server exec prisma migrate deploy && npm --prefix server start"
   }
 }
