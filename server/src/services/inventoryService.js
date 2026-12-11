@@ -926,12 +926,11 @@ export async function buyerActionSetItem(actor, buyerId, assignmentId, itemId, {
       `Set: ${res.inventoryCode} (${res.service?.name || 'set'})`,
       `Email: ${itemBefore.email}`,
       ...(reason ? [`Reason: ${reason}`] : []),
+      '',
+      'Send in 1 message to replace:',
+      `${itemBefore.email} new@email.com`,
     ].join('\n');
-    await sendTelegramToAdmins(title, tgBody, {
-      replyMarkup: {
-        inline_keyboard: [[{ text: `🔄 Replace ${itemBefore.email}`, callback_data: `rep:${itemId}` }]],
-      },
-    });
+    await sendTelegramToAdmins(title, tgBody);
   }
   return res;
 }

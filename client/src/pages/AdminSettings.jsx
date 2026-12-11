@@ -226,14 +226,14 @@ export default function AdminSettings() {
 
               {/* Step 3: How to Use Reference */}
               <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
-                <div className="font-semibold text-slate-700 dark:text-slate-200">How to Use (No Commands Needed)</div>
-                <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-                  <div>• <b>Search:</b> Just paste <code className="font-mono text-indigo-600 dark:text-indigo-400">any@mail.com</code> → shows Buyer &amp; Set + a 1-tap <b>🔄 Replace</b> button.</div>
-                  <div>• <b>1-Tap Replace:</b> Tap <b>📋 Hold / Wipe / Remove</b> (or the <b>🔄 Replace</b> button on any alert/search) → paste the new email.</div>
-                  <div>• <b>Quick Paste Replace:</b> Paste <code className="font-mono text-indigo-600 dark:text-indigo-400">old@mail.com new@mail.com</code> (or <code className="font-mono text-indigo-600 dark:text-indigo-400">old@mail.com new@mail.com pass123</code>) directly.</div>
+                <div className="font-semibold text-slate-700 dark:text-slate-200">1-Message Format (No /rep or /search needed)</div>
+                <div className="space-y-1 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">old@mail.com new@mail.com</span> — replace email &amp; notify buyer</div>
+                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">old@mail.com new@mail.com pass123</span> — replace with optional password</div>
+                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">any@mail.com</span> — search buyer name &amp; set number</div>
                 </div>
                 <p className="pt-1 text-[11px] text-slate-500">
-                  Buyers can link their Telegram under <b>Notifications → Connect Telegram</b> to receive instant replacement alerts on Telegram as well as on the website.
+                  (<span className="font-mono">/rep</span> and <span className="font-mono">/search</span> also work). Buyers can connect under <b>Notifications → Connect Telegram</b>.
                 </p>
               </div>
             </>

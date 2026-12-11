@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { api, resetDb, mkUser, mkBuyer, loginAs, mkService, mkInventory, key } from './helpers.js';
 import { prisma } from '../src/lib/prisma.js';
-import { handleTelegramMessage, handleTelegramCallback, setTelegramTransport, clearTelegramSessions, BTN_ISSUES, REP_FORMAT_HELP } from '../src/services/telegramService.js';
+import { handleTelegramMessage, setTelegramTransport, REP_FORMAT_HELP } from '../src/services/telegramService.js';
 
 let admin, b1, b2, buyer1, buyer2, svc, inv1, inv2, inv3;
 const P = '/api/v1';
@@ -384,28 +384,18 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       expect(bulk.status).toBe(201);
       const createdSet = await prisma.inventory.findFirst({ where: { serviceId: tgSvc.id } });
 
-      // Direct paste of 1 email (NO /search command!) returns buyer name, set code, AND inline Replace button
-      sentMessages.length = 0;
+      // 1-message search (without typing /search) returns buyer name & set code
       const searchHit = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: 'tg-old1@blowfan.com' });
       expect(searchHit).toContain('buyer1 (BUY001)');
       expect(searchHit).toContain(createdSet.inventoryCode);
       expect(searchHit).not.toContain('init-pw-1');
 
-      // Tapping [🔄 Replace] button (callback_query) prompts for new email, then sending "new@mail.com pass" completes replacement!
-      const item1Row = await prisma.setItem.findFirst({ where: { inventoryId: createdSet.id, email: 'tg-old1@blowfan.com' } });
-      const promptReply = await handleTelegramCallback({
-        id: 'cb-1',
-        from: { id: 7001 },
-        message: { chat: { id: 7001 } },
-        data: `rep:${item1Row.id}`,
-      });
-      expect(promptReply).toContain('Replacing: tg-old1@blowfan.com');
-
+      // 1-message replace (without typing /rep) with optional password updates web DB AND notifies Buyer 1
       sentMessages.length = 0;
       const repOk = await handleTelegramMessage({
         chat: { id: 7001 },
         from: { id: 7001 },
-        text: 'tg-new1@blowfan.com MyOptPass99',
+        text: 'tg-old1@blowfan.com tg-new1@blowfan.com MyOptPass99',
       });
       expect(repOk).toContain('Email Replaced');
       expect(repOk).toContain('buyer1 (BUY001)');
@@ -419,16 +409,15 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       expect(buyerDm.text).toContain('New email: tg-new1@blowfan.com');
       expect(buyerDm.text).toContain('Password: MyOptPass99');
 
-      // Direct paste of 2 emails (NO /rep command!) replaces immediately too
-      const directPairReply = await handleTelegramMessage({
+      // /rep command ALSO still works in 1 message
+      const slashRepOk = await handleTelegramMessage({
         chat: { id: 7001 },
         from: { id: 7001 },
-        text: 'tg-new1@blowfan.com tg-fast1@blowfan.com',
+        text: '/rep tg-new1@blowfan.com tg-fast1@blowfan.com',
       });
-      expect(directPairReply).toContain('Email Replaced');
-      expect(directPairReply).toContain('New email: tg-fast1@blowfan.com');
+      expect(slashRepOk).toContain('Email Replaced');
+      expect(slashRepOk).toContain('New email: tg-fast1@blowfan.com');
 
-      // Tapping "📋 Hold / Wipe / Remove" bottom button lists reported emails
       const buyerSets = (await api().get(`${P}/me/sets`).set(b1.auth)).body.items;
       const webSet = buyerSets.find((x) => x.inventoryCode === createdSet.inventoryCode && x.service === tgSvc.name);
       expect(webSet.emails).toContain('tg-fast1@blowfan.com');
@@ -437,14 +426,8 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       const buyerNotifs = (await api().get(`${P}/me/notifications`).set(b1.auth)).body.items;
       expect(buyerNotifs.some((n) => n.body.includes('Password: MyOptPass99'))).toBe(true);
 
-      // Buyer marks tg-old2 HOLD -> Admin gets Telegram alert AND "📋 Hold / Wipe / Remove" button lists it
-      const item2 = webSet.items.find((i) => i.email === 'tg-old2@blowfan.com');
-      await api().post(`${P}/me/sets/${webSet.assignmentId}/items/${item2.id}/action`).set(b1.auth).send({ action: 'HOLD' });
-      const issuesListReply = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: BTN_ISSUES });
-      expect(issuesListReply).toContain('tg-old2@blowfan.com');
-      expect(issuesListReply).toContain('[HOLD]');
-
       // Website replace WITHOUT password notifies Buyer on Telegram + Website without Password line
+      const item2 = webSet.items.find((i) => i.email === 'tg-old2@blowfan.com');
       sentMessages.length = 0;
       const webRep = await api()
         .post(`${P}/inventory/${createdSet.id}/items/${item2.id}/replace`)
@@ -458,10 +441,9 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       expect(buyerDm2.text).toContain('New email: tg-new2@blowfan.com');
       expect(buyerDm2.text).not.toContain('Password:');
 
-      // Legacy /rep still works if typed
+      // /rep alone returns format help
       expect(await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/rep' })).toBe(REP_FORMAT_HELP);
     } finally {
-      clearTelegramSessions();
       setTelegramTransport(null);
     }
   });
