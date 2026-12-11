@@ -224,16 +224,17 @@ export default function AdminSettings() {
                 )}
               </div>
 
-              {/* Step 3: How to Use Reference */}
+              {/* Step 3: Command Reference */}
               <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
-                <div className="font-semibold text-slate-700 dark:text-slate-200">1-Message Format (No /rep or /search needed)</div>
+                <div className="font-semibold text-slate-700 dark:text-slate-200">Bot Commands</div>
                 <div className="space-y-1 font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">old@mail.com new@mail.com</span> — replace email &amp; notify buyer</div>
-                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">old@mail.com new@mail.com pass123</span> — replace with optional password</div>
-                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">any@mail.com</span> — search buyer name &amp; set number</div>
+                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">/rep</span> — show replacement format</div>
+                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">/rep old@mail.com new@mail.com</span> — replace email &amp; notify buyer</div>
+                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">/rep old@mail.com new@mail.com pass123</span> — replace with optional password</div>
+                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">/look any@mail.com</span> — check buyer name &amp; set number</div>
                 </div>
                 <p className="pt-1 text-[11px] text-slate-500">
-                  (<span className="font-mono">/rep</span> and <span className="font-mono">/search</span> also work). Buyers can connect under <b>Notifications → Connect Telegram</b>.
+                  Buyers can link their Telegram under <b>Notifications → Connect Telegram</b> to receive instant replacement alerts on Telegram as well as on the website.
                 </p>
               </div>
             </>

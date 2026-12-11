@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { api, resetDb, mkUser, mkBuyer, loginAs, mkService, mkInventory, key } from './helpers.js';
 import { prisma } from '../src/lib/prisma.js';
-import { handleTelegramMessage, setTelegramTransport, REP_FORMAT_HELP } from '../src/services/telegramService.js';
+import { handleTelegramMessage, setTelegramTransport, REP_FORMAT_HELP, LOOK_FORMAT_HELP } from '../src/services/telegramService.js';
 
 let admin, b1, b2, buyer1, buyer2, svc, inv1, inv2, inv3;
 const P = '/api/v1';
@@ -343,8 +343,8 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       expect(tokRes.body.botUsername).toBe('mailstock_test_bot');
       expect(JSON.stringify(tokRes.body)).not.toContain('TEST_BOT_TOKEN');
 
-      // Unlinked user cannot run /rep or /search
-      const unauthReply = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/search any@x.com' });
+      // Unlinked user cannot run /rep or /look
+      const unauthReply = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/look any@x.com' });
       expect(unauthReply).toContain('Unauthorized');
 
       // Link Admin (chat 7001) and Buyer 1 (chat 8001)
@@ -362,11 +362,11 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       const linkBuyerReply = await handleTelegramMessage({ chat: { id: 8001 }, from: { id: 8001 }, text: `/start ${buyerCodeRes.body.code}` });
       expect(linkBuyerReply).toContain('BUY001');
 
-      // Linked Buyer cannot use admin commands /rep or /search
+      // Linked Buyer cannot use admin commands /rep or /look
       const buyerRepTry = await handleTelegramMessage({ chat: { id: 8001 }, from: { id: 8001 }, text: '/rep' });
       expect(buyerRepTry).toContain('Admin access required');
-      const buyerSearchTry = await handleTelegramMessage({ chat: { id: 8001 }, from: { id: 8001 }, text: '/search x' });
-      expect(buyerSearchTry).toContain('Admin access required');
+      const buyerLookTry = await handleTelegramMessage({ chat: { id: 8001 }, from: { id: 8001 }, text: '/look x' });
+      expect(buyerLookTry).toContain('Admin access required');
 
       // Create a set assigned to Buyer 1
       const tgSvc = await mkService('7.00', 30, 'TgNetflix');
@@ -384,18 +384,19 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       expect(bulk.status).toBe(201);
       const createdSet = await prisma.inventory.findFirst({ where: { serviceId: tgSvc.id } });
 
-      // 1-message search (without typing /search) returns buyer name & set code
-      const searchHit = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: 'tg-old1@blowfan.com' });
+      // /look returns format when empty, and buyer name + set code when given an email
+      expect(await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/look' })).toBe(LOOK_FORMAT_HELP);
+      const searchHit = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/look tg-old1@blowfan.com' });
       expect(searchHit).toContain('buyer1 (BUY001)');
       expect(searchHit).toContain(createdSet.inventoryCode);
       expect(searchHit).not.toContain('init-pw-1');
 
-      // 1-message replace (without typing /rep) with optional password updates web DB AND notifies Buyer 1
+      // /rep with optional password updates web DB AND notifies Buyer 1
       sentMessages.length = 0;
       const repOk = await handleTelegramMessage({
         chat: { id: 7001 },
         from: { id: 7001 },
-        text: 'tg-old1@blowfan.com tg-new1@blowfan.com MyOptPass99',
+        text: '/rep tg-old1@blowfan.com tg-new1@blowfan.com MyOptPass99',
       });
       expect(repOk).toContain('Email Replaced');
       expect(repOk).toContain('buyer1 (BUY001)');

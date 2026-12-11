@@ -927,8 +927,8 @@ export async function buyerActionSetItem(actor, buyerId, assignmentId, itemId, {
       `Email: ${itemBefore.email}`,
       ...(reason ? [`Reason: ${reason}`] : []),
       '',
-      'Send in 1 message to replace:',
-      `${itemBefore.email} new@email.com`,
+      'Replace via bot:',
+      `/rep ${itemBefore.email} new@email.com`,
     ].join('\n');
     await sendTelegramToAdmins(title, tgBody);
   }

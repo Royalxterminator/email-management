@@ -12,20 +12,20 @@ const SETTING_KEY = 'telegramBotToken';
 const REMOVE_KEYBOARD = { remove_keyboard: true };
 
 export const REP_FORMAT_HELP = [
-  '📋 Replacement Format (send in 1 message — typing /rep is optional):',
+  '📋 Replacement Command Format:',
   '',
   'Without password:',
-  'old@email.com new@email.com',
+  '/rep old@email.com new@email.com',
   '',
   'With optional password:',
-  'old@email.com new@email.com password123',
+  '/rep old@email.com new@email.com password123',
   'or',
-  'old@email.com new@email.com,password123',
+  '/rep old@email.com new@email.com,password123',
 ].join('\n');
 
-export const SEARCH_FORMAT_HELP = [
-  '🔍 Search Format (send in 1 message — typing /search is optional):',
-  'email@domain.com',
+export const LOOK_FORMAT_HELP = [
+  '🔍 Search Command Format:',
+  '/look email@domain.com',
 ].join('\n');
 
 async function defaultTransport(token, method, payload, signal) {
@@ -309,16 +309,10 @@ function adminWelcomeText(user) {
   return [
     `✅ Linked as Admin (${user.name} · @${user.username})`,
     '',
-    'Send everything in 1 single message (no need to type /rep or /search):',
-    '',
-    '🔄 Replace:',
-    'old@email.com new@email.com',
-    'old@email.com new@email.com password123',
-    '',
-    '🔍 Search:',
-    'any@email.com',
-    '',
-    '(/rep, /r, /search, /s also work if you prefer commands)',
+    'Commands:',
+    '• /rep — show replacement command format',
+    '• /rep old@email.com new@email.com [password] — replace email on web & notify buyer',
+    '• /look email@domain.com — check buyer name & set for any email',
   ].join('\n');
 }
 
@@ -479,7 +473,7 @@ async function handleRepCommand(adminUser, argText) {
 
 async function handleSearchCommand(argText) {
   const query = (argText || '').trim();
-  if (!query) return SEARCH_FORMAT_HELP;
+  if (!query) return LOOK_FORMAT_HELP;
 
   const includeShape = {
     inventory: {
@@ -533,66 +527,36 @@ async function handleSearchCommand(argText) {
   return `${header}\n\n${blocks.join('\n\n')}`;
 }
 
-/**
- * Single-message plain text handler for Admin (no /rep or /search required):
- * - "old@email.com new@email.com [password]" -> Replace in 1 message
- * - "any@email.com" -> Search in 1 message
- */
-async function handleAdminDirectMessage(adminUser, text) {
-  const parsed = parseRepArgs(text);
-  if (parsed && EMAIL_RE.test(parsed.oldEmail) && EMAIL_RE.test(parsed.newEmail)) {
-    return handleRepCommand(adminUser, text);
-  }
-  if (parsed && EMAIL_RE.test(parsed.oldEmail) && !EMAIL_RE.test(parsed.newEmail)) {
-    return `❌ Invalid second email "${parsed.newEmail}".\n\n${REP_FORMAT_HELP}`;
-  }
-  return handleSearchCommand(text);
-}
-
-/**
- * Process an incoming Telegram message object and return the reply string (also sending it to chat.id).
- */
 export async function handleTelegramMessage(msg, { sendReply = true } = {}) {
   const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
   const chatId = msg?.chat?.id;
   if (!text || chatId === undefined || chatId === null) return null;
+  if (!text.startsWith('/')) return null;
 
   const telegramId = String(msg.from?.id ?? chatId);
+  const cmdMatch = text.match(/^\/([a-zA-Z0-9_]+)(?:@\S+)?(?:\s+([\s\S]*))?$/);
+  if (!cmdMatch) return null;
+
+  const cmd = cmdMatch[1].toLowerCase();
+  const argText = (cmdMatch[2] || '').trim();
   let reply = null;
 
-  if (text.startsWith('/')) {
-    const cmdMatch = text.match(/^\/([a-zA-Z0-9_]+)(?:@\S+)?(?:\s+([\s\S]*))?$/);
-    if (!cmdMatch) return null;
-    const cmd = cmdMatch[1].toLowerCase();
-    const argText = (cmdMatch[2] || '').trim();
-
-    if (cmd === 'start' || cmd === 'help') {
-      reply = await handleStartCommand(telegramId, cmd === 'start' ? argText : '');
-    } else if (cmd === 'rep' || cmd === 'r' || cmd === 'replace' || cmd === 'search' || cmd === 's') {
-      const acct = await prisma.telegramAccount.findUnique({ where: { telegramId }, include: { user: true } });
-      const linkedUser = acct?.user && acct.user.isActive && !acct.user.deletedAt ? acct.user : null;
-      if (!linkedUser) {
-        reply = '🔒 Unauthorized. Link your Admin account from Website → Settings → Telegram Bot first.';
-      } else if (linkedUser.role !== 'ADMIN' && linkedUser.role !== 'SUPER_ADMIN') {
-        reply = '🔒 Admin access required for this command.';
-      } else if (cmd === 'search' || cmd === 's') {
-        reply = await handleSearchCommand(argText);
-      } else {
-        reply = await handleRepCommand(linkedUser, argText);
-      }
-    } else {
-      reply = `${REP_FORMAT_HELP}\n\n${SEARCH_FORMAT_HELP}`;
-    }
-  } else {
+  if (cmd === 'start' || cmd === 'help') {
+    reply = await handleStartCommand(telegramId, cmd === 'start' ? argText : '');
+  } else if (cmd === 'rep' || cmd === 'look' || cmd === 'search') {
     const acct = await prisma.telegramAccount.findUnique({ where: { telegramId }, include: { user: true } });
     const linkedUser = acct?.user && acct.user.isActive && !acct.user.deletedAt ? acct.user : null;
     if (!linkedUser) {
-      reply = '🔒 Link your account first from the MailStock website (Settings or Notifications → Connect Telegram).';
+      reply = '🔒 Unauthorized. Link your Admin account from Website → Settings → Telegram Bot first.';
     } else if (linkedUser.role !== 'ADMIN' && linkedUser.role !== 'SUPER_ADMIN') {
-      reply = '✅ Your Telegram is connected! You will automatically receive email replacement updates here.';
+      reply = '🔒 Admin access required for this command.';
+    } else if (cmd === 'look' || cmd === 'search') {
+      reply = await handleSearchCommand(argText);
     } else {
-      reply = await handleAdminDirectMessage(linkedUser, text);
+      reply = await handleRepCommand(linkedUser, argText);
     }
+  } else {
+    reply = 'Available commands:\n• /rep — replace an email\n• /look — check buyer & set for an email';
   }
 
   if (reply && sendReply) {
@@ -631,8 +595,8 @@ async function runPollingLoop(gen) {
         await transport(token, 'deleteWebhook', { drop_pending_updates: false });
         await transport(token, 'setMyCommands', {
           commands: [
-            { command: 'rep', description: 'Show 1-line replace format' },
-            { command: 'search', description: 'Show search format' },
+            { command: 'rep', description: 'Replace email (/rep old@mail.com new@mail.com [pass])' },
+            { command: 'look', description: 'Check buyer & set (/look email@mail.com)' },
           ],
         }).catch(() => {});
         const me = await getBotProfile(token);
