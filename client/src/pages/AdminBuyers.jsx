@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { KeyRound, Plus, Trash2 } from 'lucide-react';
 import api, { errMsg, fdate } from '../api';
 import { useApp } from '../context';
 import { Badge, Empty, ErrorBox, Field, Modal, Pager, Spinner, useFetch } from '../components/ui';
@@ -12,6 +12,9 @@ export default function AdminBuyers() {
   const [ctxMenu, setCtxMenu] = useState(null); // { x, y, buyer }
   const [delBuyer, setDelBuyer] = useState(null);
   const [delBusy, setDelBusy] = useState(false);
+  const [resetBuyer, setResetBuyer] = useState(null);
+  const [newPass, setNewPass] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
   const { data, loading, error, reload } = useFetch('/buyers', { page, q: q || undefined });
 
   useEffect(() => {
@@ -35,6 +38,22 @@ export default function AdminBuyers() {
       toast(errMsg(e), 'error');
     } finally {
       setDelBusy(false);
+    }
+  };
+
+  const submitReset = async (e) => {
+    e.preventDefault();
+    if (!resetBuyer || !newPass) return;
+    setResetBusy(true);
+    try {
+      await api.post(`/buyers/${resetBuyer.id}/reset-password`, { password: newPass });
+      toast(`Password updated for ${resetBuyer.name} (@${resetBuyer.username})`);
+      setResetBuyer(null);
+      setNewPass('');
+    } catch (er) {
+      toast(errMsg(er), 'error');
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -71,9 +90,16 @@ export default function AdminBuyers() {
       {ctxMenu && (
         <div
           style={{ top: ctxMenu.y, left: ctxMenu.x }}
-          className="fixed z-50 min-w-[160px] rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          className="fixed z-50 min-w-[180px] rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            onClick={() => { setResetBuyer(ctxMenu.buyer); setNewPass(''); setCtxMenu(null); }}
+          >
+            <KeyRound className="h-3.5 w-3.5 text-indigo-500" />Reset password
+          </button>
           <button
             type="button"
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
@@ -82,6 +108,25 @@ export default function AdminBuyers() {
             <Trash2 className="h-3.5 w-3.5" />Delete buyer ({ctxMenu.buyer.name})
           </button>
         </div>
+      )}
+      {resetBuyer && (
+        <Modal title={`Reset password · ${resetBuyer.name}`} onClose={() => setResetBuyer(null)}>
+          <form onSubmit={submitReset} className="space-y-3">
+            <p className="text-xs text-slate-500">
+              Set a new password for <b>{resetBuyer.name}</b> (<span className="font-mono">@{resetBuyer.username}</span> · {resetBuyer.buyerCode}).
+            </p>
+            <Field label="New password">
+              <div className="flex gap-2">
+                <input className="input" type="text" autoFocus required value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="Enter new password" />
+                <button type="button" className="btn-ghost shrink-0 text-xs" onClick={() => setNewPass(`Pass@${Math.random().toString(36).slice(2, 7)}9`)}>Generate</button>
+              </div>
+            </Field>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-ghost" onClick={() => setResetBuyer(null)}>Cancel</button>
+              <button className="btn-primary" disabled={resetBusy || !newPass}>{resetBusy ? 'Saving…' : 'Update password'}</button>
+            </div>
+          </form>
+        </Modal>
       )}
       {delBuyer && (
         <Modal title={`Delete buyer · ${delBuyer.name}`} onClose={() => setDelBuyer(null)}>

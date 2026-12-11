@@ -24,6 +24,7 @@ export const buyerCtl = {
   list: async (req, res) => { const p = pageParams(req.query); const r = await buyers.listBuyers({ q: req.query.q, ...p }); res.json(paged(r.items, r.total, p)); },
   get: async (req, res) => res.json(await buyers.getBuyer(req.params.id)),
   remove: async (req, res) => res.json(await buyers.deleteBuyer(req.user, req.params.id, ip(req))),
+  resetPassword: async (req, res) => res.json(await buyers.resetBuyerPassword(req.user, req.params.id, req.body.password, ip(req))),
 };
 
 export const inventoryCtl = {

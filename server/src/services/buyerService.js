@@ -100,3 +100,16 @@ export async function deleteBuyer(actor, id, ip) {
     return { deleted: true, buyerCode: buyer.buyerCode };
   });
 }
+
+/** Admin resets a buyer's password, unlocks any lockout, and invalidates existing sessions. */
+export async function resetBuyerPassword(actor, id, newPassword, ip) {
+  const buyer = await prisma.buyerProfile.findFirst({ where: { id, deletedAt: null }, include: { user: true } });
+  if (!buyer) throw notFound('Buyer not found');
+  const passwordHash = await hashPassword(newPassword);
+  await prisma.user.update({
+    where: { id: buyer.userId },
+    data: { passwordHash, mustChangePassword: false, failedLogins: 0, lockedUntil: null, tokenVersion: { increment: 1 } },
+  });
+  await audit(actor.id, 'BUYER_PASSWORD_RESET', 'BuyerProfile', id, { buyerCode: buyer.buyerCode, username: buyer.user.username }, ip);
+  return { ok: true, buyerCode: buyer.buyerCode, username: buyer.user.username };
+}

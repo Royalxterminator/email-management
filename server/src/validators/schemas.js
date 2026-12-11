@@ -19,6 +19,7 @@ export const createBuyerBody = z.object({
   name: z.string().trim().min(2).max(100), username, password,
   phone: z.string().trim().max(20).optional(), notes: z.string().max(500).optional(),
 });
+export const resetBuyerPasswordBody = z.object({ password });
 
 export const createServiceBody = z.object({
   name: z.string().trim().min(2).max(60), defaultPrice: money, billingPeriodDays: z.coerce.number().int().min(1).max(366).default(30),

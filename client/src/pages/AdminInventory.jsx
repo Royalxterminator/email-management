@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, ChevronRight, Copy, Eye, ListPlus, Pencil, Plus, Search, Settings2, Trash2, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, Copy, Eye, KeyRound, ListPlus, Pencil, Plus, Search, Settings2, Trash2, UserPlus, Users } from 'lucide-react';
 import api, { errMsg, fdate, fdt, inr as money } from '../api';
 import { useApp } from '../context';
 import { Badge, Empty, ErrorBox, Field, Modal, Pager, Spinner, ThreeMonthStrip, useFetch } from '../components/ui';
@@ -186,9 +186,16 @@ export default function AdminInventory() {
       {ctxMenu && (
         <div
           style={{ top: ctxMenu.y, left: ctxMenu.x }}
-          className="fixed z-50 min-w-[160px] rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          className="fixed z-50 min-w-[180px] rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            onClick={() => { setModal({ type: 'resetPassword', buyer: ctxMenu.buyer }); setCtxMenu(null); }}
+          >
+            <KeyRound className="h-3.5 w-3.5 text-indigo-500" />Reset password
+          </button>
           <button
             type="button"
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
@@ -197,6 +204,16 @@ export default function AdminInventory() {
             <Trash2 className="h-3.5 w-3.5" />Delete buyer ({ctxMenu.buyer.name})
           </button>
         </div>
+      )}
+      {modal?.type === 'resetPassword' && (
+        <ResetBuyerPasswordModal
+          buyer={modal.buyer}
+          onClose={() => setModal(null)}
+          onDone={() => {
+            toast(`Password updated for ${modal.buyer.name} (@${modal.buyer.username})`);
+            setModal(null);
+          }}
+        />
       )}
       {modal?.type === 'deleteBuyer' && (
         <DeleteBuyerModal
@@ -736,6 +753,43 @@ function DeleteBuyerModal({ buyer, onClose, onDone }) {
           {busy ? 'Deleting…' : 'Delete buyer'}
         </button>
       </div>
+    </Modal>
+  );
+}
+
+function ResetBuyerPasswordModal({ buyer, onClose, onDone }) {
+  const { toast } = useApp();
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!password) return;
+    setBusy(true);
+    try {
+      await api.post(`/buyers/${buyer.id}/reset-password`, { password });
+      onDone();
+    } catch (er) {
+      toast(apiErr(er), 'error');
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={`Reset password · ${buyer.name}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        <p className="text-xs text-slate-500">
+          Set a new password for <b>{buyer.name}</b> (<span className="font-mono">@{buyer.username}</span> · {buyer.buyerCode}).
+        </p>
+        <Field label="New password">
+          <div className="flex gap-2">
+            <input className="input" type="text" autoFocus required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter new password" />
+            <button type="button" className="btn-ghost shrink-0 text-xs" onClick={() => setPassword(`Pass@${Math.random().toString(36).slice(2, 7)}9`)}>Generate</button>
+          </div>
+        </Field>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" disabled={busy || !password}>{busy ? 'Saving…' : 'Update password'}</button>
+        </div>
+      </form>
     </Modal>
   );
 }
