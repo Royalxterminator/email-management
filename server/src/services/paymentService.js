@@ -112,14 +112,32 @@ export async function verifyPayment(admin, paymentId, ip) {
     if (!allocs.length) throw conflict('Payment has no active allocations');
     await tx.$queryRaw`SELECT id FROM "BuyerAssignment" WHERE id = ANY(${allocs.map((a) => a.assignmentId)}::text[]) FOR UPDATE`;
 
+    const payRow = await tx.payment.findUnique({ where: { id: paymentId }, select: { paymentDate: true } });
+    const payDateStr = fromDateOnly(payRow.paymentDate);
+
     for (const al of allocs) {
       const a = await tx.buyerAssignment.findUnique({ where: { id: al.assignmentId } });
-      const adv = computeAdvance(a, istDateString(a.assignedAt), al.billingDays ?? undefined);
+      let periodStart;
+      let periodEnd;
+      let newRenewalDate;
+      if (al.billingDays && payDateStr) {
+        periodStart = payDateStr;
+        periodEnd = addDays(payDateStr, al.billingDays);
+        const existingPaid = a.paidThrough ? fromDateOnly(a.paidThrough) : null;
+        newRenewalDate = existingPaid && existingPaid > periodEnd ? existingPaid : periodEnd;
+      } else {
+        const adv = computeAdvance(a, istDateString(a.assignedAt));
+        periodStart = adv.periodStart;
+        periodEnd = adv.periodEnd;
+        newRenewalDate = adv.newRenewalDate;
+      }
+      const pEndDate = toDateOnly(periodEnd);
+      const nextPaidThrough = a.paidThrough && a.paidThrough > pEndDate ? a.paidThrough : pEndDate;
       await tx.subscriptionPeriod.create({ data: {
-        assignmentId: a.id, paymentId, periodStart: toDateOnly(adv.periodStart), periodEnd: toDateOnly(adv.periodEnd),
+        assignmentId: a.id, paymentId, periodStart: toDateOnly(periodStart), periodEnd: pEndDate,
       } });
       await tx.buyerAssignment.update({ where: { id: a.id }, data: {
-        renewalDate: toDateOnly(adv.newRenewalDate), paidThrough: toDateOnly(adv.periodEnd), lastPaymentDate: now,
+        renewalDate: toDateOnly(newRenewalDate), paidThrough: nextPaidThrough, lastPaymentDate: now,
         ...(al.billingDays ? { billingDays: al.billingDays } : {}),
       } });
       await tx.paymentAllocation.update({ where: { id: al.id }, data: { state: 'FINAL' } });

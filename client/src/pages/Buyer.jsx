@@ -139,23 +139,53 @@ export function BuyerSets() {
   );
 }
 
+function addDaysStr(dateStr, days) {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 function PayModal({ ids, total, onClose, onDone }) {
-  const [f, setF] = useState({ method: 'UPI', txnRef: '' });
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const [billingDays, setBillingDays] = useState('30');
   const keyRef = useRef(uuid()); // one idempotency key per modal session => double-click/retry safe
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const submit = async (e) => {
     e.preventDefault(); if (busy) return; setBusy(true); setErr('');
-    try { await api.post('/me/payments', { assignmentIds: ids, ...f, idempotencyKey: keyRef.current }); onDone(); }
-    catch (er) { const d = er.response?.data?.error?.details; setErr(Array.isArray(d) ? d.map((x) => x.message).join('; ') : errMsg(er)); setBusy(false); }
+    try {
+      await api.post('/me/payments', {
+        assignmentIds: ids,
+        paymentDate,
+        billingDays: Number(billingDays) || 30,
+        idempotencyKey: keyRef.current,
+      });
+      onDone();
+    } catch (er) {
+      const d = er.response?.data?.error?.details;
+      setErr(Array.isArray(d) ? d.map((x) => x.message).join('; ') : errMsg(er));
+      setBusy(false);
+    }
   };
   return (
     <Modal title="Submit payment" onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
-        {err && <div className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700 dark:bg-rose-950/40">{err}</div>}
-        <p className="text-sm">Paying for <b>{ids.length}</b> set(s): <b>{inr(total)}</b>. An admin will verify the payment; nothing is confirmed until then.</p>
-        <div><label className="label">Method</label><select className="input" value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{['UPI', 'BANK_TRANSFER', 'CASH', 'CARD', 'OTHER'].map((m) => <option key={m}>{m}</option>)}</select></div>
-        <div><label className="label">Transaction reference</label><input className="input" required minLength={3} value={f.txnRef} onChange={(e) => setF({ ...f, txnRef: e.target.value })} /></div>
-        <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>{busy ? 'Submitting…' : 'Submit payment'}</button></div>
+        {err && <div className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{err}</div>}
+        <p className="text-sm">Paying for <b>{ids.length}</b> set(s): <b>{inr(total)}</b>. Choose the start date for the month you are paying for.</p>
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="label">From date (billing month)</label>
+            <input className="input" type="date" required value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} />
+          </div>
+          <div>
+            <label className="label">Days (default 30)</label>
+            <input className="input" type="number" min="1" max="366" required value={billingDays} onChange={(e) => setBillingDays(e.target.value)} />
+          </div>
+        </div>
+        <div className="text-xs text-slate-500">
+          Period: <b>{fdate(paymentDate)}</b> – <b>{fdate(addDaysStr(paymentDate, Number(billingDays) || 30))}</b>
+        </div>
+        <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>{busy ? 'Submitting…' : `Paid ${inr(total)}`}</button></div>
       </form>
     </Modal>
   );
@@ -432,15 +462,34 @@ function BuyerSetModal({ set, highlight = '', onClose, onReload }) {
                   </span>
                   <span className="text-sm font-bold text-indigo-700 dark:text-indigo-300">{inr(totalPay)}</span>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 gap-2.5">
                   <div>
-                    <label className="label">Payment date</label>
+                    <label className="label">From date</label>
                     <input className="input" type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value)} />
                   </div>
                   <div>
-                    <label className="label">Days (default 30)</label>
+                    <label className="label">To date</label>
+                    <input
+                      className="input"
+                      type="date"
+                      required
+                      min={payDate}
+                      value={addDaysStr(payDate, Number(payDays) || 30)}
+                      onChange={(e) => {
+                        const toVal = e.target.value;
+                        if (!toVal || !payDate) return;
+                        const diff = Math.round((new Date(`${toVal}T00:00:00Z`) - new Date(`${payDate}T00:00:00Z`)) / 86400000);
+                        if (diff >= 1 && diff <= 366) setPayDays(String(diff));
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="label">Days</label>
                     <input className="input" type="number" min="1" max="366" required value={payDays} onChange={(e) => setPayDays(e.target.value)} />
                   </div>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Paying for <b>{fmtMonth(payDate.slice(0, 7))}</b> ({fdate(payDate)} – {fdate(addDaysStr(payDate, Number(payDays) || 30))}) · change From date to pay for an earlier month (e.g. Nov).
                 </div>
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-xs text-slate-500">Sent to admin for verification</span>
