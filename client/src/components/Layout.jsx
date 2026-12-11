@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { LayoutDashboard, Boxes, Users, CreditCard, Moon, Sun, LogOut, Wallet, Package, History, Bell, ArchiveRestore } from 'lucide-react';
+import { LayoutDashboard, Boxes, Users, CreditCard, Moon, Sun, LogOut, Wallet, Package, History, Bell, ArchiveRestore, Settings } from 'lucide-react';
 import { useApp } from '../context';
 
 const adminNav = [
@@ -9,6 +9,7 @@ const adminNav = [
   { to: '/admin/payments', label: 'Payments', icon: CreditCard },
   { to: '/admin/reported', label: 'Hold / Wipe / Remove', icon: ArchiveRestore },
   { to: '/admin/notifications', label: 'Notifications', icon: Bell },
+  { to: '/admin/settings', label: 'Settings', icon: Settings },
 ];
 const buyerNav = [
   { to: '/buyer', label: 'Overview', icon: LayoutDashboard, end: true },

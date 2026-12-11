@@ -11,6 +11,7 @@ import AdminDashboard from './pages/AdminDashboard';
 import AdminInventory from './pages/AdminInventory';
 import AdminReportedEmails from './pages/AdminReportedEmails';
 import AdminNotifications from './pages/AdminNotifications';
+import AdminSettings from './pages/AdminSettings';
 import AdminBuyers from './pages/AdminBuyers';
 import AdminPayments from './pages/AdminPayments';
 import { BuyerOverview, BuyerSets, BuyerPayments, BuyerNotifications } from './pages/Buyer';
@@ -45,6 +46,7 @@ createRoot(document.getElementById('root')).render(
             <Route path="inventory" element={<AdminInventory />} />
             <Route path="reported" element={<AdminReportedEmails />} />
             <Route path="notifications" element={<AdminNotifications />} />
+            <Route path="settings" element={<AdminSettings />} />
             <Route path="buyers" element={<AdminBuyers />} />
             <Route path="payments" element={<AdminPayments />} />
           </Route>
