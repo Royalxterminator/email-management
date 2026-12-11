@@ -23,7 +23,7 @@ export default function ChangePassword() {
         {user.mustChangePassword && <p className="text-sm text-amber-600">You are using a temporary password. Choose a new one to continue.</p>}
         {error && <div className="rounded-lg bg-rose-50 p-2.5 text-sm text-rose-700 dark:bg-rose-950/40">{error}</div>}
         <div><label className="label">Current password</label><input className="input" type="password" required value={f.currentPassword} onChange={(e) => setF({ ...f, currentPassword: e.target.value })} /></div>
-        <div><label className="label">New password (10+ chars, upper, lower, digit)</label><input className="input" type="password" required minLength={10} value={f.newPassword} onChange={(e) => setF({ ...f, newPassword: e.target.value })} /></div>
+        <div><label className="label">New password</label><input className="input" type="password" required value={f.newPassword} onChange={(e) => setF({ ...f, newPassword: e.target.value })} /></div>
         <button className="btn-primary w-full" disabled={busy}>{busy ? 'Saving…' : 'Update password'}</button>
       </form>
     </div>

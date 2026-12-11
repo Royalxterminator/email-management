@@ -21,6 +21,14 @@ enum InventoryStatus {
   ISSUE
 }
 
+enum SetItemStatus {
+  ACTIVE
+  HOLD
+  WIPED
+  ISSUE
+  REMOVED
+}
+
 enum PaymentStatus {
   PENDING
   SUBMITTED
@@ -114,10 +122,11 @@ model BuyerProfile {
   deletedAt DateTime?
   createdAt DateTime  @default(now())
 
-  user        User             @relation(fields: [userId], references: [id])
-  assignments BuyerAssignment[]
-  payments    Payment[]
-  issues      Issue[]
+  user          User             @relation(fields: [userId], references: [id])
+  assignments   BuyerAssignment[]
+  payments      Payment[]
+  issues        Issue[]
+  reportedItems SetItem[]
 }
 
 model Service {
@@ -133,12 +142,9 @@ model Service {
 
 model Inventory {
   id             String          @id @default(uuid())
-  inventoryCode  String          @unique // INV-000001
+  inventoryCode  String // per-buyer numbered set: SET-01, SET-02, ...
   serviceId      String
-  internalRef    String // non-sensitive reference
-  credentialEnc  String? // AES-256-GCM ciphertext (base64); null when wiped
-  credentialIv   String?
-  credentialTag  String?
+  internalRef    String // non-sensitive label for the set
   purchaseDate   DateTime        @db.Date
   sellingPrice   Decimal         @db.Decimal(12, 2)
   status         InventoryStatus @default(AVAILABLE)
@@ -152,9 +158,34 @@ model Inventory {
   assignments BuyerAssignment[]
   movements   StockMovement[]
   issues      Issue[]
+  items       SetItem[]
 
+  @@index([inventoryCode])
   @@index([status])
   @@index([serviceId])
+}
+
+/// One email (and its encrypted credential) inside a numbered set (Inventory row = the set).
+model SetItem {
+  id                String        @id @default(uuid())
+  inventoryId       String
+  email             String
+  status            SetItemStatus @default(ACTIVE)
+  statusReason      String?
+  statusUpdatedAt   DateTime?
+  replacedAt        DateTime?
+  reportedByBuyerId String?
+  credentialEnc     String? // AES-256-GCM ciphertext; null when wiped or not provided
+  credentialIv      String?
+  credentialTag     String?
+  createdAt         DateTime      @default(now())
+
+  inventory       Inventory     @relation(fields: [inventoryId], references: [id])
+  reportedByBuyer BuyerProfile? @relation(fields: [reportedByBuyerId], references: [id])
+
+  @@unique([inventoryId, email])
+  @@index([email])
+  @@index([status])
 }
 
 model BuyerAssignment {
@@ -227,6 +258,7 @@ model PaymentAllocation {
   paymentId    String
   assignmentId String
   amount       Decimal         @db.Decimal(12, 2)
+  billingDays  Int? // optional override chosen by buyer for this payment period
   state        AllocationState @default(ACTIVE)
   createdAt    DateTime        @default(now())
 

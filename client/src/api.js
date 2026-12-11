@@ -36,7 +36,7 @@ api.interceptors.response.use((r) => r, async (err) => {
 export const errMsg = (e) => e?.response?.data?.error?.message || e?.message || 'Something went wrong';
 export const errCode = (e) => e?.response?.data?.error?.code;
 
-export const inr = (v) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2 }).format(Number(v ?? 0));
+export const inr = (v) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(Number(v ?? 0));
 export const fdate = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
 export const fdt = (v) => (v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—');
 export const uuid = () => crypto.randomUUID();

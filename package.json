@@ -1,0 +1,12 @@
+{
+  "name": "mailstock",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm --prefix client install && npm --prefix client run build && npm --prefix server install && npm --prefix server exec prisma generate",
+    "start": "npm --prefix server exec prisma migrate deploy && npm --prefix server start"
+  }
+}

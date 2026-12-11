@@ -1,12 +1,14 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { LayoutDashboard, Boxes, Users, CreditCard, Moon, Sun, LogOut, Wallet, Package, History, Bell } from 'lucide-react';
+import { LayoutDashboard, Boxes, Users, CreditCard, Moon, Sun, LogOut, Wallet, Package, History, Bell, ArchiveRestore } from 'lucide-react';
 import { useApp } from '../context';
 
 const adminNav = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/admin/inventory', label: 'Inventory', icon: Boxes },
+  { to: '/admin/inventory', label: 'Sets', icon: Boxes },
   { to: '/admin/buyers', label: 'Buyers', icon: Users },
   { to: '/admin/payments', label: 'Payments', icon: CreditCard },
+  { to: '/admin/reported', label: 'Hold / Wipe / Remove', icon: ArchiveRestore },
+  { to: '/admin/notifications', label: 'Notifications', icon: Bell },
 ];
 const buyerNav = [
   { to: '/buyer', label: 'Overview', icon: LayoutDashboard, end: true },

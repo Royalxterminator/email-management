@@ -1,7 +1,15 @@
 import { useMemo, useRef, useState } from 'react';
+import { Check, Copy, CreditCard, Eye, Pencil, Plus, Search } from 'lucide-react';
 import api, { errMsg, fdate, fdt, inr, uuid } from '../api';
 import { useApp } from '../context';
-import { Badge, Empty, ErrorBox, Modal, Pager, Spinner, Stat, useFetch } from '../components/ui';
+import { Badge, Empty, ErrorBox, Modal, Pager, Spinner, Stat, ThreeMonthStrip, useFetch } from '../components/ui';
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function fmtMonth(ym) {
+  if (!ym) return 'this month';
+  const [y, m] = ym.split('-').map(Number);
+  return `${MONTH_NAMES[(m || 1) - 1]} ${y}`;
+}
 
 export function BuyerOverview() {
   const { user } = useApp();
@@ -13,7 +21,7 @@ export function BuyerOverview() {
       <div><h1 className="text-xl font-semibold">Welcome, {user.name}</h1><p className="text-sm text-slate-500">Buyer ID {user.buyerCode}</p></div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Stat label="Active sets" value={d.activeSets} />
-        <Stat label="Total paid" value={inr(d.totalPaid)} accent="text-emerald-500" />
+        <Stat label={`Paid (${fmtMonth(d.currentMonth)})`} value={inr(d.thisMonthPaid)} accent="text-emerald-500" />
         <Stat label="Awaiting verification" value={inr(d.awaitingVerification)} accent="text-amber-500" />
         <Stat label="Pending amount" value={inr(d.pendingAmount)} />
         <Stat label="Overdue amount" value={inr(d.overdueAmount)} accent="text-rose-500" />
@@ -29,10 +37,20 @@ export function BuyerSets() {
   const [sel, setSel] = useState(new Set());
   const [pay, setPay] = useState(false);
   const [cred, setCred] = useState(null);
+  const [q, setQ] = useState('');
 
   const items = data?.items ?? [];
-  const eligible = items.filter((s) => s.payable);
-  const total = useMemo(() => items.filter((s) => sel.has(s.assignmentId)).reduce((t, s) => t + Math.round(Number(s.price) * 100), 0) / 100, [sel, items]);
+  const term = q.trim().toLowerCase();
+  const visible = useMemo(() => {
+    if (!term) return items;
+    return items.filter(
+      (s) =>
+        s.inventoryCode.toLowerCase().includes(term) ||
+        s.emails.some((e) => e.toLowerCase().includes(term)),
+    );
+  }, [items, term]);
+  const eligible = visible.filter((s) => s.payable);
+  const total = useMemo(() => items.filter((s) => sel.has(s.assignmentId)).reduce((t, s) => t + Math.round(Number(s.totalAmount ?? s.price) * 100), 0) / 100, [sel, items]);
   const toggle = (id) => setSel((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
 
   if (loading) return <Spinner />;
@@ -41,32 +59,83 @@ export function BuyerSets() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold">My sets</h1>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              className="input !w-60 !pl-8"
+              placeholder="Search email or set no…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </div>
           <button className="btn-ghost" disabled={!eligible.length} onClick={() => setSel(new Set(eligible.map((s) => s.assignmentId)))}>Select all eligible</button>
           <span className="text-sm">Selected: <b>{inr(total)}</b></span>
           <button className="btn-primary" disabled={!sel.size} onClick={() => setPay(true)}>Mark as paid…</button>
         </div>
       </div>
       <div className="card overflow-x-auto">
-        {items.length === 0 ? <Empty title="No sets assigned yet" hint="Your admin will assign sets to you." /> : (
+        {items.length === 0 ? <Empty title="No sets assigned yet" hint="Your admin will assign sets to you." /> : visible.length === 0 ? <Empty title="No matching email found" hint={`No set contains "${q}".`} /> : (
           <table className="w-full">
-            <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th" /><th className="th">Set</th><th className="th">Service</th><th className="th">Amount</th><th className="th">Renewal</th><th className="th">Status</th><th className="th" /></tr></thead>
+            <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th" /><th className="th">Set</th><th className="th">Service</th><th className="th">Amount</th><th className="th">Renewal</th><th className="th">This Month</th><th className="th" /></tr></thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {items.map((s) => (
-                <tr key={s.assignmentId}>
-                  <td className="td"><input type="checkbox" disabled={!s.payable} checked={sel.has(s.assignmentId)} onChange={() => toggle(s.assignmentId)} /></td>
-                  <td className="td font-mono">{s.inventoryCode}</td><td className="td">{s.service}</td><td className="td">{inr(s.price)}</td>
+              {visible.map((s) => {
+                const matchedEmails = term ? s.emails.filter((e) => e.toLowerCase().includes(term)) : [];
+                const curMonth = s.lastThreeMonths?.[s.lastThreeMonths.length - 1];
+                const isPaid = curMonth?.status === 'PAID';
+                const isPendingVerify = !isPaid && (s.locked || curMonth?.pendingVerification);
+                const rowTint = isPaid
+                  ? 'bg-emerald-50/50 hover:bg-emerald-50 dark:bg-emerald-500/5 dark:hover:bg-emerald-500/10'
+                  : 'bg-amber-50/50 hover:bg-amber-50 dark:bg-amber-500/5 dark:hover:bg-amber-500/10';
+                return (
+                <tr key={s.assignmentId} className={`cursor-pointer transition ${rowTint}`} onClick={() => setCred(s)}>
+                  <td className="td" onClick={(e) => e.stopPropagation()}><input type="checkbox" disabled={!s.payable} checked={sel.has(s.assignmentId)} onChange={() => toggle(s.assignmentId)} /></td>
+                  <td className="td">
+                    <div className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{s.inventoryCode}</div>
+                    {matchedEmails.length > 0 ? (
+                      <div className="mt-0.5 flex flex-wrap gap-1">
+                        {matchedEmails.slice(0, 3).map((em) => (
+                          <span key={em} className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                            {em}
+                          </span>
+                        ))}
+                        {matchedEmails.length > 3 && <span className="text-[11px] text-slate-500">+{matchedEmails.length - 3} more</span>}
+                      </div>
+                    ) : (
+                      <div className="max-w-[18rem] truncate text-xs text-slate-500">{s.emails.length} email(s) · {s.emails.join(', ')}</div>
+                    )}
+                  </td>
+                  <td className="td">{s.service}</td>
+                  <td className="td">
+                    <div className="font-medium">{inr(s.totalAmount ?? s.price)}</div>
+                    <div className="text-[11px] text-slate-500">{s.emailCount ?? s.emails.length} × {inr(s.price)}</div>
+                  </td>
                   <td className="td">{fdate(s.renewalDate)}</td>
-                  <td className="td"><Badge value={s.status} />{s.locked && <div className="text-xs text-slate-500">awaiting admin verification</div>}{!s.payable && !s.locked && s.paidThrough && <div className="text-xs text-slate-500">paid through {fdate(s.paidThrough)}</div>}</td>
-                  <td className="td"><button className="btn-ghost !px-2.5 !py-1" disabled={s.inventoryStatus !== 'ASSIGNED'} onClick={() => setCred(s)}>View access</button></td>
+                  <td className="td">
+                    {isPaid ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
+                        <span className="h-2 w-2 rounded-full bg-emerald-500" />Renewed
+                      </span>
+                    ) : isPendingVerify ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                        <span className="h-2 w-2 rounded-full bg-amber-500" />Pending verify
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                        <span className="h-2 w-2 rounded-full bg-amber-500" />Pending
+                      </span>
+                    )}
+                  </td>
+                  <td className="td" onClick={(e) => e.stopPropagation()}><button className="btn-ghost !px-2.5 !py-1" onClick={() => setCred(s)}>Open set</button></td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}
       </div>
       {pay && <PayModal total={total} ids={[...sel]} onClose={() => setPay(false)} onDone={() => { setPay(false); setSel(new Set()); toast('Payment submitted for admin verification'); reload(); }} />}
-      {cred && <CredModal set={cred} onClose={() => setCred(null)} />}
+      {cred && <BuyerSetModal set={items.find((x) => x.assignmentId === cred.assignmentId) || cred} highlight={term} onClose={() => setCred(null)} onReload={reload} />}
     </div>
   );
 }
@@ -93,19 +162,315 @@ function PayModal({ ids, total, onClose, onDone }) {
   );
 }
 
-function CredModal({ set, onClose }) {
-  const [st, setSt] = useState({ loading: false, value: null, error: '' });
-  const go = async () => {
-    setSt({ loading: true, value: null, error: '' });
-    try { const { data } = await api.post(`/me/sets/${set.assignmentId}/credential`); setSt({ loading: false, value: data.credential, error: '' }); }
-    catch (e) { setSt({ loading: false, value: null, error: errMsg(e) }); }
+function BuyerSetModal({ set, highlight = '', onClose, onReload }) {
+  const { toast } = useApp();
+  const [creds, setCreds] = useState(null);
+  const [revealing, setRevealing] = useState(false);
+  const [copied, setCopied] = useState(null);
+  const [editingPrice, setEditingPrice] = useState(false);
+  const [priceInput, setPriceInput] = useState('');
+  const [addingEmails, setAddingEmails] = useState(false);
+  const [addEmailsText, setAddEmailsText] = useState('');
+  const [emailQuery, setEmailQuery] = useState(highlight || '');
+  const [showPay, setShowPay] = useState(false);
+  const [payDate, setPayDate] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const [payDays, setPayDays] = useState(() => String(set.billingDays || 30));
+  const payKeyRef = useRef(uuid());
+  const [busy, setBusy] = useState(false);
+
+  const emailItems = set.items ?? set.emails.map((email) => ({ id: email, email, status: 'ACTIVE' }));
+  const eq = emailQuery.trim().toLowerCase();
+  const visibleEmails = eq ? emailItems.filter((x) => x.email.toLowerCase().includes(eq)) : emailItems;
+  const totalPay = (Math.round(Number(set.price) * 100) * emailItems.length) / 100;
+
+  const reveal = async () => {
+    setRevealing(true);
+    try {
+      const { data } = await api.post(`/me/sets/${set.assignmentId}/credential`);
+      setCreds(Object.fromEntries(data.items.map((x) => [x.email, x.credential])));
+    } catch (e) { toast(errMsg(e), 'error'); } finally { setRevealing(false); }
   };
+
+  const copy = (text, key) => {
+    navigator.clipboard?.writeText(text);
+    setCopied(key);
+    setTimeout(() => setCopied((c) => (c === key ? null : c)), 1500);
+  };
+
+  const emailAction = async (item, target) => {
+    const label = target === 'REMOVED' ? 'Remove' : target === 'WIPED' ? 'Wipe' : 'Hold';
+    setBusy(true);
+    try {
+      await api.post(`/me/sets/${set.assignmentId}/items/${item.id}/action`, { action: target });
+      toast(`${item.email} moved to ${label} and removed from set`);
+      setCreds(null);
+      onReload();
+    } catch (e) { toast(errMsg(e), 'error'); } finally { setBusy(false); }
+  };
+
+  const submitPay = async (e) => {
+    e.preventDefault();
+    const daysNum = Number(payDays);
+    if (!Number.isInteger(daysNum) || daysNum < 1 || daysNum > 366) {
+      toast('Enter valid days (1-366)', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.post('/me/payments', {
+        assignmentIds: [set.assignmentId],
+        paymentDate: payDate,
+        billingDays: daysNum,
+        idempotencyKey: payKeyRef.current,
+      });
+      payKeyRef.current = uuid();
+      toast('Payment request sent to admin (pending verification)');
+      setShowPay(false);
+      onReload();
+    } catch (er) {
+      toast(errMsg(er), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const savePrice = async (e) => {
+    e.preventDefault();
+    if (!/^\d+(\.\d{1,2})?$/.test(priceInput.trim())) {
+      toast('Enter a valid rate (e.g. 7 or 7.50)', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.patch(`/me/sets/${set.assignmentId}/price`, { price: priceInput.trim() });
+      toast(`Rate updated to ${inr(priceInput.trim())}`);
+      setEditingPrice(false);
+      onReload();
+    } catch (er) { toast(errMsg(er), 'error'); } finally { setBusy(false); }
+  };
+
+  const submitAddEmails = async (e) => {
+    e.preventDefault();
+    const parsed = addEmailsText.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const i = l.indexOf(',');
+      return i === -1 ? { email: l } : { email: l.slice(0, i).trim(), credential: l.slice(i + 1).trim() || undefined };
+    });
+    if (!parsed.length) return;
+    const bad = parsed.find((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.email));
+    if (bad) { toast(`Invalid email: ${bad.email}`, 'error'); return; }
+    setBusy(true);
+    try {
+      await api.post(`/me/sets/${set.assignmentId}/items`, { emails: parsed });
+      toast(`Added ${parsed.length} email(s) to ${set.inventoryCode}`);
+      setAddingEmails(false); setAddEmailsText(''); setCreds(null);
+      onReload();
+    } catch (er) {
+      const d = er.response?.data?.error?.details;
+      toast(Array.isArray(d) && typeof d[0] === 'string' ? `${errMsg(er)}: ${d.join(', ')}` : errMsg(er), 'error');
+    } finally { setBusy(false); }
+  };
+
   return (
-    <Modal title={`Access · ${set.inventoryCode}`} onClose={onClose}>
-      <p className="mb-3 text-sm text-slate-500">Viewing access details is logged.</p>
-      {st.error && <div className="mb-3 rounded-lg bg-rose-50 p-2 text-sm text-rose-700 dark:bg-rose-950/40">{st.error}</div>}
-      {st.value !== null ? <pre className="mb-3 overflow-x-auto rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-800">{st.value}</pre> : <button className="btn-primary mb-3" onClick={go} disabled={st.loading}>{st.loading ? 'Loading…' : 'Show access details'}</button>}
-      <div className="flex justify-end"><button className="btn-ghost" onClick={onClose}>Close</button></div>
+    <Modal title={`${set.inventoryCode} · ${set.service}`} onClose={onClose} width="max-w-3xl">
+      <div className="max-h-[78vh] space-y-4 overflow-y-auto pr-1">
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
+          <Badge value={set.status} />
+          {editingPrice ? (
+            <form onSubmit={savePrice} className="flex items-center gap-1.5">
+              <span className="text-xs text-slate-500">$</span>
+              <input className="input !w-20 !py-1 text-xs" autoFocus inputMode="decimal" value={priceInput} onChange={(e) => setPriceInput(e.target.value)} />
+              <button className="btn-primary !px-2 !py-1 text-xs" disabled={busy}>Save</button>
+              <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setEditingPrice(false)}>Cancel</button>
+            </form>
+          ) : (
+            <span className="inline-flex items-center gap-1.5">
+              <b>{inr(set.price)}</b> <span className="text-xs text-slate-500">/ email</span>
+              {!set.locked && (
+                <button
+                  type="button"
+                  className="btn-ghost !px-1.5 !py-0.5 text-xs text-indigo-600 dark:text-indigo-400"
+                  title="Change rate for this set"
+                  onClick={() => { setPriceInput(String(set.price)); setEditingPrice(true); }}
+                >
+                  <Pencil className="h-3 w-3" />Edit rate
+                </button>
+              )}
+            </span>
+          )}
+          <span>Renewal: <b>{fdate(set.renewalDate)}</b></span>
+        </div>
+
+        <ThreeMonthStrip months={set.lastThreeMonths} />
+
+        <div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Emails ({emailItems.length})</h4>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {set.inventoryStatus === 'ASSIGNED' && (
+                <button
+                  className="btn-primary !px-2.5 !py-1 text-xs"
+                  onClick={() => setAddingEmails((v) => !v)}
+                >
+                  <Plus className="h-3.5 w-3.5" />Add email
+                </button>
+              )}
+              {emailItems.length > 0 && (
+                <>
+                  <button
+                    className="btn-ghost !px-2.5 !py-1 text-xs"
+                    onClick={() => copy(emailItems.map((x) => x.email).join('\n'), 'all')}
+                  >
+                    {copied === 'all' ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copied === 'all' ? 'Copied!' : 'Copy emails'}
+                  </button>
+                  {set.inventoryStatus === 'ASSIGNED' && (
+                    <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={reveal} disabled={revealing}>
+                      <Eye className="h-3.5 w-3.5" />{revealing ? 'Loading…' : creds ? 'Refresh passwords' : 'Show passwords'}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+          {addingEmails && (
+            <form onSubmit={submitAddEmails} className="mb-2 space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-500/30 dark:bg-indigo-950/30">
+              <div className="text-xs font-medium">Add email(s) to <span className="font-mono">{set.inventoryCode}</span> — one per line (optional: email,password)</div>
+              <textarea
+                className="input font-mono text-xs"
+                rows={3}
+                autoFocus
+                required
+                placeholder={'new1@mail.com\nnew2@mail.com,password'}
+                value={addEmailsText}
+                onChange={(e) => setAddEmailsText(e.target.value)}
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => { setAddingEmails(false); setAddEmailsText(''); }}>Cancel</button>
+                <button className="btn-primary !py-1 text-xs" disabled={busy || !addEmailsText.trim()}>{busy ? 'Adding…' : 'Add to set'}</button>
+              </div>
+            </form>
+          )}
+          {emailItems.length > 0 && (
+            <div className="relative mb-2">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                className="input !py-1.5 !pl-8 text-xs"
+                placeholder="Search email in this set…"
+                value={emailQuery}
+                onChange={(e) => setEmailQuery(e.target.value)}
+              />
+            </div>
+          )}
+          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+            {emailItems.length === 0 ? (
+              <div className="px-3 py-6 text-center text-xs text-slate-500">No active emails in this set.</div>
+            ) : visibleEmails.length === 0 ? (
+              <div className="px-3 py-6 text-center text-xs text-slate-500">No email matching "{emailQuery}".</div>
+            ) : visibleEmails.map((item, idx) => {
+              const pw = creds?.[item.email];
+              const full = pw ? `${item.email} | ${pw}` : item.email;
+              const isMatch = Boolean(highlight && item.email.toLowerCase().includes(highlight));
+              return (
+                <div key={item.id} className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm ${isMatch ? 'bg-indigo-50/80 dark:bg-indigo-500/15' : ''}`}>
+                  <div className="min-w-0 flex-1">
+                    <span className="mr-2 text-xs text-slate-400">{idx + 1}.</span>
+                    <span className="font-mono text-xs">{item.email}</span>
+                    {item.recentlyReplaced && (
+                      <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                        Replaced
+                      </span>
+                    )}
+                    {creds && (
+                      <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        {pw || 'no password'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button className="btn-ghost !p-1.5" title="Copy" onClick={() => copy(full, item.id)}>
+                      {copied === item.id ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                    {set.inventoryStatus === 'ASSIGNED' && (
+                      <>
+                        <button className="btn-ghost !px-2 !py-1 text-xs text-amber-600 dark:text-amber-400" disabled={busy} onClick={() => emailAction(item, 'HOLD')}>Hold</button>
+                        <button className="btn-ghost !px-2 !py-1 text-xs text-slate-600 dark:text-slate-300" disabled={busy} onClick={() => emailAction(item, 'WIPED')}>Wipe</button>
+                        <button className="btn-ghost !px-2 !py-1 text-xs text-rose-600 dark:text-rose-400" disabled={busy} onClick={() => emailAction(item, 'REMOVED')}>Remove</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {set.inventoryStatus === 'ASSIGNED' && (
+          <div className="space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Payment</div>
+              {set.locked ? (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                  Pending admin verification
+                </span>
+              ) : !showPay ? (
+                <button className="btn-primary !px-3 !py-1.5 text-xs" disabled={emailItems.length === 0} onClick={() => setShowPay(true)}>
+                  <CreditCard className="h-3.5 w-3.5" />Pay {inr(totalPay)}
+                </button>
+              ) : null}
+            </div>
+
+            {set.locked && set.pendingPayment && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
+                Request <b>{set.pendingPayment.paymentCode}</b> for <b>{inr(set.pendingPayment.amount)}</b> ({fdate(set.pendingPayment.paymentDate)} · {set.pendingPayment.billingDays} days) is <b>pending</b> until the admin verifies it.
+              </div>
+            )}
+
+            {!set.locked && showPay && (
+              <form onSubmit={submitPay} className="space-y-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60">
+                <div className="flex items-center justify-between rounded-md border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs dark:border-indigo-500/30 dark:bg-indigo-950/40">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Total pay: <b>{emailItems.length}</b> email{emailItems.length === 1 ? '' : 's'} × <b>{inr(set.price)}</b>
+                  </span>
+                  <span className="text-sm font-bold text-indigo-700 dark:text-indigo-300">{inr(totalPay)}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="label">Payment date</label>
+                    <input className="input" type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="label">Days (default 30)</label>
+                    <input className="input" type="number" min="1" max="366" required value={payDays} onChange={(e) => setPayDays(e.target.value)} />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-xs text-slate-500">Sent to admin for verification</span>
+                  <div className="flex gap-2">
+                    <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setShowPay(false)}>Cancel</button>
+                    <button className="btn-primary !py-1 text-xs" disabled={busy || emailItems.length === 0}>{busy ? 'Submitting…' : `Paid ${inr(totalPay)}`}</button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        {set.recentHistory?.length > 0 && (
+          <div>
+            <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">Recent history (last 72h)</h4>
+            <ul className="space-y-1 text-xs text-slate-500">
+              {set.recentHistory.slice(0, 10).map((m) => (
+                <li key={m.id} className="flex justify-between gap-2">
+                  <span><b>{m.type.replaceAll('_', ' ')}</b>{m.reason ? ` — ${m.reason}` : ''}</span>
+                  <span className="shrink-0">{fdt(m.createdAt)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="flex justify-end"><button className="btn-ghost" onClick={onClose}>Close</button></div>
+      </div>
     </Modal>
   );
 }

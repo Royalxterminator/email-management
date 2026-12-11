@@ -33,8 +33,9 @@ let seq = 0;
 export async function mkInventory(service, admin) {
   seq++;
   return prisma.inventory.create({ data: {
-    inventoryCode: `INV-T${String(seq).padStart(5, '0')}`, serviceId: service.id, internalRef: `ref-${seq}`,
-    ...encryptSecret('secret-login / secret-pass'), purchaseDate: new Date('2026-01-01'), sellingPrice: service.defaultPrice,
+    inventoryCode: `SET-T${String(seq).padStart(5, '0')}`, serviceId: service.id, internalRef: `ref-${seq}`,
+    items: { create: [{ email: `set${seq}-a@x.com`, ...encryptSecret('secret-login / secret-pass') }, { email: `set${seq}-b@x.com`, ...encryptSecret('secret-two') }] },
+    purchaseDate: new Date('2026-01-01'), sellingPrice: service.defaultPrice,
   } });
 }
 export const key = () => `idem-${Math.random().toString(36).slice(2, 12)}`;

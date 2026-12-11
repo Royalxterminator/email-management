@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
 import api, { errMsg, fdate } from '../api';
 import { useApp } from '../context';
 import { Badge, Empty, ErrorBox, Field, Modal, Pager, Spinner, useFetch } from '../components/ui';
@@ -9,7 +9,34 @@ export default function AdminBuyers() {
   const [page, setPage] = useState(1);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState(null); // { x, y, buyer }
+  const [delBuyer, setDelBuyer] = useState(null);
+  const [delBusy, setDelBusy] = useState(false);
   const { data, loading, error, reload } = useFetch('/buyers', { page, q: q || undefined });
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e) => e.key === 'Escape' && setCtxMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', onKey); };
+  }, [ctxMenu]);
+
+  const confirmDelete = async () => {
+    if (!delBuyer) return;
+    setDelBusy(true);
+    try {
+      await api.delete(`/buyers/${delBuyer.id}`);
+      toast(`Deleted ${delBuyer.name} (${delBuyer.buyerCode})`);
+      setDelBuyer(null);
+      reload();
+    } catch (e) {
+      toast(errMsg(e), 'error');
+    } finally {
+      setDelBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -27,7 +54,12 @@ export default function AdminBuyers() {
               <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">ID</th><th className="th">Name</th><th className="th">Username</th><th className="th">Active sets</th><th className="th">Status</th><th className="th">Created</th></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {data.items.map((b) => (
-                  <tr key={b.id}><td className="td font-mono">{b.buyerCode}</td><td className="td">{b.name}</td><td className="td">{b.username}</td><td className="td">{b.activeSets}</td>
+                  <tr
+                    key={b.id}
+                    onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, buyer: b }); }}
+                    className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    title="Right-click for options"
+                  ><td className="td font-mono">{b.buyerCode}</td><td className="td font-medium">{b.name}</td><td className="td">{b.username}</td><td className="td">{b.activeSets}</td>
                     <td className="td"><Badge value={b.isActive ? 'ACTIVE' : 'REJECTED'} /></td><td className="td">{fdate(b.createdAt)}</td></tr>
                 ))}
               </tbody>
@@ -36,6 +68,34 @@ export default function AdminBuyers() {
           </>
         )}
       </div>
+      {ctxMenu && (
+        <div
+          style={{ top: ctxMenu.y, left: ctxMenu.x }}
+          className="fixed z-50 min-w-[160px] rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+            onClick={() => { setDelBuyer(ctxMenu.buyer); setCtxMenu(null); }}
+          >
+            <Trash2 className="h-3.5 w-3.5" />Delete buyer ({ctxMenu.buyer.name})
+          </button>
+        </div>
+      )}
+      {delBuyer && (
+        <Modal title={`Delete buyer · ${delBuyer.name}`} onClose={() => setDelBuyer(null)}>
+          <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">
+            Delete <b>{delBuyer.name}</b> ({delBuyer.buyerCode})? Their login will be disabled and any assigned sets will return to Unassigned / Stock.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn-ghost" onClick={() => setDelBuyer(null)}>Cancel</button>
+            <button type="button" className="btn-danger" disabled={delBusy} onClick={confirmDelete}>
+              {delBusy ? 'Deleting…' : 'Delete buyer'}
+            </button>
+          </div>
+        </Modal>
+      )}
       {open && <NewBuyer onClose={() => setOpen(false)} onDone={(b) => { toast(`Created ${b.buyerCode}`); setOpen(false); reload(); }} />}
     </div>
   );
@@ -58,7 +118,7 @@ function NewBuyer({ onClose, onDone }) {
         {err && <div className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700 dark:bg-rose-950/40">{err}</div>}
         <Field label="Full name"><input className="input" required value={f.name} onChange={set('name')} /></Field>
         <Field label="Username"><input className="input" required value={f.username} onChange={set('username')} /></Field>
-        <Field label="Temporary password (buyer must change it at first login)"><input className="input" type="text" required minLength={10} value={f.password} onChange={set('password')} /></Field>
+        <Field label="Temporary password (buyer must change it at first login)"><input className="input" type="text" required value={f.password} onChange={set('password')} /></Field>
         <Field label="Phone (optional)"><input className="input" value={f.phone} onChange={set('phone')} /></Field>
         <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy}>{busy ? 'Creating…' : 'Create buyer'}</button></div>
       </form>

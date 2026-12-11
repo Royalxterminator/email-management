@@ -2,14 +2,14 @@ import { prisma, Decimal } from '../lib/prisma.js';
 import { audit } from '../lib/audit.js';
 import { nextCode } from '../lib/codes.js';
 import { AppError, badRequest, conflict, notFound } from '../lib/errors.js';
-import { istDateString, todayIST, toDateOnly } from '../lib/dates.js';
+import { addDays, istDateString, todayIST, toDateOnly } from '../lib/dates.js';
 import { getSetting } from '../lib/settings.js';
-import { computeAdvance, isPayable, renewalStatus } from '../lib/renewal.js';
+import { computeAdvance, computeLastThreeMonths, isPayable, renewalStatus } from '../lib/renewal.js';
 import { notifyAdmins, notifyUsers } from './notificationService.js';
 
 const paymentInclude = {
   buyer: { select: { id: true, buyerCode: true, user: { select: { name: true } } } },
-  allocations: { include: { assignment: { select: { id: true, inventory: { select: { inventoryCode: true, service: { select: { name: true } } } } } } } },
+  allocations: { include: { assignment: { select: { id: true, inventory: { select: { id: true, inventoryCode: true, service: { select: { name: true } } } } } } } },
 };
 
 export function presentPayment(p) {
@@ -19,7 +19,7 @@ export function presentPayment(p) {
     verifiedById: p.verifiedById, createdAt: p.createdAt,
     buyer: p.buyer && { id: p.buyer.id, buyerCode: p.buyer.buyerCode, name: p.buyer.user.name },
     sets: p.allocations?.map((a) => ({
-      assignmentId: a.assignmentId, amount: a.amount, state: a.state,
+      assignmentId: a.assignmentId, inventoryId: a.assignment.inventory.id, amount: a.amount, state: a.state,
       inventoryCode: a.assignment.inventory.inventoryCode, service: a.assignment.inventory.service.name,
     })),
   };
@@ -27,9 +27,11 @@ export function presentPayment(p) {
 
 /** Buyer submits ONE payment covering one or more of THEIR sets. Never confirms anything. */
 export async function submitPayment(buyer, input, ip) {
-  const { assignmentIds, method, txnRef, paymentDate, idempotencyKey, amount } = input;
+  const { assignmentIds, method, txnRef, paymentDate, billingDays, idempotencyKey, amount } = input;
   const ids = [...new Set(assignmentIds)];
   const today = todayIST();
+  const effectiveDate = paymentDate ?? today;
+  const targetMonth = effectiveDate.slice(0, 7);
 
   const result = await prisma.$transaction(async (tx) => {
     const existing = await tx.payment.findUnique({
@@ -44,30 +46,53 @@ export async function submitPayment(buyer, input, ip) {
     if (rows.length !== ids.length) throw notFound('One or more sets were not found');
 
     const assignments = await tx.buyerAssignment.findMany({
-      where: { id: { in: ids } }, include: { inventory: true, allocations: { where: { state: 'ACTIVE' } } },
+      where: { id: { in: ids } },
+      include: {
+        inventory: { include: { items: { where: { status: 'ACTIVE' }, select: { id: true } } } },
+        allocations: {
+          where: { state: { in: ['ACTIVE', 'FINAL'] } },
+          include: { payment: { select: { status: true, paymentDate: true } } },
+        },
+      },
     });
     const windowDays = await getSetting('paymentWindowDays', tx);
+    const dueByAssignment = new Map();
     for (const a of assignments) {
       if (a.inventory.status !== 'ASSIGNED') throw conflict(`${a.inventory.inventoryCode} is not in active stock`);
-      if (a.allocations.length) throw conflict(`${a.inventory.inventoryCode} already has a payment awaiting verification`);
-      if (!isPayable(a, today, windowDays)) throw conflict(`${a.inventory.inventoryCode} is not due for payment yet`);
+      if (a.allocations.some((al) => al.state === 'ACTIVE')) {
+        throw conflict(`${a.inventory.inventoryCode} already has a payment awaiting verification`);
+      }
+      const emailCount = a.inventory.items.length;
+      if (emailCount <= 0) throw conflict(`${a.inventory.inventoryCode} has no active emails to pay for`);
+      const paidForTargetMonth = a.allocations.some(
+        (al) => al.state === 'FINAL' && al.payment?.status === 'VERIFIED'
+          && al.payment.paymentDate?.toISOString().slice(0, 7) === targetMonth,
+      );
+      if (paymentDate) {
+        if (paidForTargetMonth) {
+          throw conflict(`${a.inventory.inventoryCode} is already paid for ${targetMonth}`);
+        }
+      } else if (!isPayable(a, today, windowDays)) {
+        throw conflict(`${a.inventory.inventoryCode} is not due for payment yet`);
+      }
+      dueByAssignment.set(a.id, new Decimal(a.price).mul(emailCount));
     }
 
-    const total = assignments.reduce((s, a) => s.plus(a.price), new Decimal(0));
+    const total = assignments.reduce((s, a) => s.plus(dueByAssignment.get(a.id)), new Decimal(0));
     if (amount !== undefined && !new Decimal(amount).equals(total)) {
       throw new AppError(400, 'AMOUNT_MISMATCH', `Amount must equal the total due (${total.toFixed(2)})`);
     }
     const paymentCode = await nextCode(tx, 'payment', 'PAY-', 6, () => tx.payment.count());
     const payment = await tx.payment.create({
       data: {
-        paymentCode, buyerId: buyer.id, amount: total, paymentDate: toDateOnly(paymentDate ?? today),
-        method, txnRef, idempotencyKey, status: 'SUBMITTED',
-        allocations: { create: assignments.map((a) => ({ assignmentId: a.id, amount: a.price, state: 'ACTIVE' })) },
+        paymentCode, buyerId: buyer.id, amount: total, paymentDate: toDateOnly(effectiveDate),
+        method: method || 'UPI', txnRef: txnRef?.trim() || 'Paid', idempotencyKey, status: 'SUBMITTED',
+        allocations: { create: assignments.map((a) => ({ assignmentId: a.id, amount: dueByAssignment.get(a.id), billingDays: billingDays ?? null, state: 'ACTIVE' })) },
       },
       include: paymentInclude,
     });
-    await audit(buyer.userId, 'PAYMENT_SUBMITTED', 'Payment', payment.id, { paymentCode, amount: total.toFixed(2), sets: ids.length }, ip, tx);
-    await notifyAdmins('Payment submitted', `${buyer.buyerCode} submitted ${paymentCode} for ₹${total.toFixed(2)}`, tx);
+    await audit(buyer.userId, 'PAYMENT_SUBMITTED', 'Payment', payment.id, { paymentCode, amount: total.toFixed(2), sets: ids.length, billingDays: billingDays ?? null }, ip, tx);
+    await notifyAdmins('Payment submitted', `${buyer.buyerCode} submitted ${paymentCode} for $${total.toFixed(2)}`, tx);
     return { payment, replayed: false };
   });
   return { payment: presentPayment(result.payment), replayed: result.replayed };
@@ -89,12 +114,13 @@ export async function verifyPayment(admin, paymentId, ip) {
 
     for (const al of allocs) {
       const a = await tx.buyerAssignment.findUnique({ where: { id: al.assignmentId } });
-      const adv = computeAdvance(a, istDateString(a.assignedAt));
+      const adv = computeAdvance(a, istDateString(a.assignedAt), al.billingDays ?? undefined);
       await tx.subscriptionPeriod.create({ data: {
         assignmentId: a.id, paymentId, periodStart: toDateOnly(adv.periodStart), periodEnd: toDateOnly(adv.periodEnd),
       } });
       await tx.buyerAssignment.update({ where: { id: a.id }, data: {
         renewalDate: toDateOnly(adv.newRenewalDate), paidThrough: toDateOnly(adv.periodEnd), lastPaymentDate: now,
+        ...(al.billingDays ? { billingDays: al.billingDays } : {}),
       } });
       await tx.paymentAllocation.update({ where: { id: al.id }, data: { state: 'FINAL' } });
     }
@@ -102,7 +128,7 @@ export async function verifyPayment(admin, paymentId, ip) {
     const payment = await load();
     await audit(admin.id, 'PAYMENT_VERIFIED', 'Payment', paymentId, { paymentCode: payment.paymentCode, amount: payment.amount.toString() }, ip, tx);
     const buyerUser = await tx.buyerProfile.findUnique({ where: { id: payment.buyerId }, select: { userId: true } });
-    await notifyUsers([buyerUser.userId], 'Payment verified', `${payment.paymentCode} (₹${payment.amount}) was verified`, tx);
+    await notifyUsers([buyerUser.userId], 'Payment verified', `${payment.paymentCode} ($${payment.amount}) was verified`, tx);
     return { payment: presentPayment(payment), alreadyVerified: false };
   });
 }
@@ -122,6 +148,72 @@ export async function rejectPayment(admin, paymentId, reason, ip) {
     const buyerUser = await tx.buyerProfile.findUnique({ where: { id: payment.buyerId }, select: { userId: true } });
     await notifyUsers([buyerUser.userId], 'Payment rejected', `${payment.paymentCode} was rejected: ${reason}`, tx);
     return { payment: presentPayment(payment), alreadyRejected: false };
+  });
+}
+
+/** Admin reverts a VERIFIED payment back to SUBMITTED (pending verification), undoing its renewal advance. */
+export async function unverifyPayment(admin, paymentId, ip) {
+  return prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw`SELECT id, status FROM "Payment" WHERE id = ${paymentId} FOR UPDATE`;
+    if (!locked.length) throw notFound('Payment not found');
+    const load = () => tx.payment.findUnique({ where: { id: paymentId }, include: paymentInclude });
+    if (locked[0].status === 'SUBMITTED') return { payment: presentPayment(await load()), alreadyPending: true };
+    if (locked[0].status !== 'VERIFIED') throw conflict(`Payment is ${locked[0].status} and cannot be reverted to pending`);
+
+    const allocs = await tx.paymentAllocation.findMany({ where: { paymentId, state: 'FINAL' } });
+    const assignmentIds = allocs.map((a) => a.assignmentId);
+    if (assignmentIds.length) {
+      await tx.$queryRaw`SELECT id FROM "BuyerAssignment" WHERE id = ANY(${assignmentIds}::text[]) FOR UPDATE`;
+      const otherActive = await tx.paymentAllocation.findFirst({
+        where: { assignmentId: { in: assignmentIds }, state: 'ACTIVE', paymentId: { not: paymentId } },
+      });
+      if (otherActive) {
+        throw conflict('Another payment is currently pending verification for one of these sets');
+      }
+    }
+
+    for (const al of allocs) {
+      await tx.subscriptionPeriod.deleteMany({ where: { assignmentId: al.assignmentId, paymentId } });
+      await tx.paymentAllocation.update({ where: { id: al.id }, data: { state: 'ACTIVE' } });
+
+      const a = await tx.buyerAssignment.findUnique({ where: { id: al.assignmentId } });
+      const prev = await tx.subscriptionPeriod.findFirst({
+        where: { assignmentId: al.assignmentId },
+        orderBy: { periodEnd: 'desc' },
+        include: { payment: { select: { verifiedAt: true } } },
+      });
+
+      if (prev) {
+        await tx.buyerAssignment.update({
+          where: { id: a.id },
+          data: {
+            paidThrough: prev.periodEnd,
+            renewalDate: prev.periodEnd,
+            lastPaymentDate: prev.payment?.verifiedAt ?? null,
+          },
+        });
+      } else {
+        await tx.buyerAssignment.update({
+          where: { id: a.id },
+          data: {
+            paidThrough: null,
+            lastPaymentDate: null,
+            renewalDate: toDateOnly(addDays(istDateString(a.assignedAt), a.billingDays)),
+          },
+        });
+      }
+    }
+
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: { status: 'SUBMITTED', verifiedById: null, verifiedAt: null, rejectReason: null },
+    });
+
+    const payment = await load();
+    await audit(admin.id, 'PAYMENT_UNVERIFIED', 'Payment', paymentId, { paymentCode: payment.paymentCode, amount: payment.amount.toString() }, ip, tx);
+    const buyerUser = await tx.buyerProfile.findUnique({ where: { id: payment.buyerId }, select: { userId: true } });
+    await notifyUsers([buyerUser.userId], 'Payment reverted to pending', `${payment.paymentCode} ($${payment.amount}) was changed back to pending verification`, tx);
+    return { payment: presentPayment(payment), alreadyPending: false };
   });
 }
 
@@ -150,33 +242,72 @@ export async function getPayment(id, buyerId) {
 /** Buyer's sets with computed renewal/payment state. Always scoped by buyerId. */
 export async function buyerSets(buyerId) {
   const today = todayIST();
+  const now = Date.now();
+  const since72h = new Date(now - 72 * 60 * 60 * 1000);
+  const h24 = 24 * 60 * 60 * 1000;
   const [grace, windowDays] = await Promise.all([getSetting('graceDays'), getSetting('paymentWindowDays')]);
   const rows = await prisma.buyerAssignment.findMany({
     where: { buyerId, endedAt: null }, orderBy: { renewalDate: 'asc' },
-    include: { inventory: { select: { id: true, inventoryCode: true, status: true, internalRef: true, service: { select: { name: true } } } },
-      allocations: { where: { state: 'ACTIVE' }, select: { id: true } } },
+    include: {
+      inventory: {
+        select: {
+          id: true, inventoryCode: true, status: true, purchaseDate: true,
+          items: { where: { status: 'ACTIVE' }, select: { id: true, email: true, status: true, statusReason: true, replacedAt: true }, orderBy: { email: 'asc' } },
+          movements: { where: { createdAt: { gte: since72h } }, orderBy: { createdAt: 'desc' }, take: 30, select: { id: true, type: true, reason: true, createdAt: true } },
+          service: { select: { name: true } },
+        },
+      },
+      allocations: {
+        where: { state: { in: ['ACTIVE', 'FINAL'] } },
+        include: { payment: { select: { id: true, paymentCode: true, status: true, paymentDate: true, verifiedAt: true, amount: true } } },
+      },
+    },
   });
   return rows.map((a) => {
-    const locked = a.allocations.length > 0;
-    const payable = !locked && a.inventory.status === 'ASSIGNED' && isPayable(a, today, windowDays);
+    const activeAlloc = a.allocations.find((al) => al.state === 'ACTIVE');
+    const locked = Boolean(activeAlloc);
+    const items = a.inventory.items.map((i) => ({
+      ...i,
+      recentlyReplaced: Boolean(i.replacedAt && now - new Date(i.replacedAt).getTime() < h24),
+    }));
+    const emailCount = items.length;
+    const totalAmount = new Decimal(a.price).mul(emailCount);
+    const payable = !locked && emailCount > 0 && a.inventory.status === 'ASSIGNED' && isPayable(a, today, windowDays);
     return {
-      assignmentId: a.id, inventoryCode: a.inventory.inventoryCode, service: a.inventory.service.name,
-      inventoryStatus: a.inventory.status, price: a.price, renewalDate: a.renewalDate, lastPaymentDate: a.lastPaymentDate,
+      assignmentId: a.id, inventoryCode: a.inventory.inventoryCode, items, emails: items.map((i) => i.email),
+      emailCount, service: a.inventory.service.name,
+      inventoryStatus: a.inventory.status, price: a.price, totalAmount, billingDays: a.billingDays, renewalDate: a.renewalDate, lastPaymentDate: a.lastPaymentDate,
       paidThrough: a.paidThrough, locked, payable,
+      pendingPayment: activeAlloc ? {
+        paymentCode: activeAlloc.payment.paymentCode,
+        paymentDate: activeAlloc.payment.paymentDate,
+        amount: activeAlloc.amount,
+        billingDays: activeAlloc.billingDays ?? a.billingDays,
+      } : null,
+      lastThreeMonths: computeLastThreeMonths({ today, purchaseDate: a.inventory.purchaseDate, allocations: a.allocations }),
+      recentHistory: a.inventory.movements,
       status: renewalStatus(a, today, grace, { locked, inventoryStatus: a.inventory.status }),
     };
   });
 }
 
 export async function buyerOverview(buyerId) {
+  const today = todayIST();
+  const currentMonth = today.slice(0, 7);
   const sets = await buyerSets(buyerId);
-  const sum = (arr) => arr.reduce((s, x) => s.plus(x.price), new Decimal(0));
-  const paid = await prisma.payment.aggregate({ where: { buyerId, status: 'VERIFIED' }, _sum: { amount: true } });
-  const submitted = await prisma.payment.aggregate({ where: { buyerId, status: 'SUBMITTED' }, _sum: { amount: true } });
+  const sum = (arr) => arr.reduce((s, x) => s.plus(x.totalAmount), new Decimal(0));
+  const [paid, monthPaid, submitted] = await Promise.all([
+    prisma.payment.aggregate({ where: { buyerId, status: 'VERIFIED' }, _sum: { amount: true } }),
+    prisma.$queryRaw`SELECT COALESCE(SUM("amount"),0) AS total FROM "Payment"
+      WHERE "buyerId" = ${buyerId} AND "status" = 'VERIFIED' AND to_char("paymentDate", 'YYYY-MM') = ${currentMonth}`,
+    prisma.payment.aggregate({ where: { buyerId, status: 'SUBMITTED' }, _sum: { amount: true } }),
+  ]);
   const pendingSets = sets.filter((s) => s.payable);
   const next = sets.filter((s) => s.inventoryStatus === 'ASSIGNED').map((s) => s.renewalDate).sort((a, b) => a - b)[0] ?? null;
   return {
     activeSets: sets.filter((s) => s.inventoryStatus === 'ASSIGNED').length,
+    currentMonth,
+    thisMonthPaid: monthPaid[0]?.total ?? new Decimal(0),
     totalPaid: paid._sum.amount ?? new Decimal(0),
     awaitingVerification: submitted._sum.amount ?? new Decimal(0),
     pendingAmount: sum(pendingSets),

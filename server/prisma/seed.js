@@ -10,16 +10,15 @@ const need = (k) => { if (!process.env[k]) throw new Error(`Set ${k} in .env`); 
 
 async function main() {
   if (process.env.NODE_ENV === 'production') throw new Error('Refusing to seed in production');
-  const pw = { super: need('SEED_SUPERADMIN_PASSWORD'), admin: need('SEED_ADMIN_PASSWORD'), buyer: need('SEED_BUYER_PASSWORD') };
+  const pw = { admin: need('SEED_ADMIN_PASSWORD'), buyer: need('SEED_BUYER_PASSWORD') };
 
   const tables = await prisma.$queryRaw`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
   await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(', ')} RESTART IDENTITY CASCADE`);
 
   const hash = (p) => bcrypt.hashSync(p, 12);
   const mk = (username, name, role, p, extra = {}) => prisma.user.create({ data: { username, name, role, passwordHash: hash(p), ...extra } });
-  const sa = await mk('superadmin', 'Super Admin', 'SUPER_ADMIN', pw.super);
-  const a1 = await mk('admin1', 'Asha Admin', 'ADMIN', pw.admin);
-  await mk('admin2', 'Rohan Admin', 'ADMIN', pw.admin);
+  const a1 = await mk('admin', 'Admin', 'ADMIN', pw.admin);
+  const sa = a1;
 
   const svc = {};
   for (const [name, price, days] of [['Streaming Pro', '499.00', 30], ['Cloud Storage 1TB', '1299.00', 30], ['Design Suite', '2499.00', 90], ['VPN Business', '349.50', 30]]) {
@@ -39,8 +38,8 @@ async function main() {
   for (let i = 1; i <= 16; i++) {
     const s = services[i % services.length];
     const inv = await prisma.inventory.create({ data: {
-      inventoryCode: `INV-${String(i).padStart(6, '0')}`, serviceId: s.id, internalRef: `DEMO-${s.name.slice(0, 3).toUpperCase()}-${i}`,
-      ...encryptSecret(`demo-user-${i}@example.invalid / FAKE-pass-${i}`),
+      inventoryCode: `SET-${String(i).padStart(3, '0')}`, serviceId: s.id, internalRef: '2 email(s)',
+      items: { create: [1, 2].map((k) => ({ email: `demo${i}-${k}@example.invalid`, ...encryptSecret(`FAKE-pass-${i}-${k}`) })) },
       purchaseDate: toDateOnly(addDays(todayIST(), -40)), sellingPrice: s.defaultPrice,
     } });
     await prisma.stockMovement.create({ data: { inventoryId: inv.id, type: 'CREATED', toStatus: 'AVAILABLE', actorId: sa.id, reason: 'Seed' } });
@@ -63,8 +62,7 @@ async function main() {
   ] });
 
   console.log('\nSeed complete. Demo logins (passwords come from server/.env):');
-  console.log('  superadmin / SEED_SUPERADMIN_PASSWORD =', pw.super);
-  console.log('  admin1, admin2 / SEED_ADMIN_PASSWORD  =', pw.admin);
+  console.log('  admin / SEED_ADMIN_PASSWORD   =', pw.admin);
   console.log('  buyer1..buyer5 / SEED_BUYER_PASSWORD  =', pw.buyer, '(DEMO ONLY: mustChangePassword is off for seeded buyers)');
 }
 main().finally(() => prisma.$disconnect());

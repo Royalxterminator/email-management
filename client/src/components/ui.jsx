@@ -9,7 +9,7 @@ const tone = {
   violet: 'bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300',
 };
 const map = {
-  AVAILABLE: 'green', ASSIGNED: 'blue', HOLD: 'amber', WIPED: 'slate', ISSUE: 'red',
+  AVAILABLE: 'green', ASSIGNED: 'blue', HOLD: 'amber', WIPED: 'slate', ISSUE: 'red', REMOVED: 'red',
   SUBMITTED: 'amber', VERIFIED: 'green', REJECTED: 'red', PENDING: 'slate',
   ACTIVE: 'green', RENEWAL_DUE: 'amber', OVERDUE: 'red', PAYMENT_PENDING: 'violet',
 };
@@ -50,8 +50,11 @@ export const Field = ({ label, error, children }) => (
   <div><label className="label">{label}</label>{children}{error && <p className="mt-1 text-xs text-rose-500">{error}</p>}</div>
 );
 
-export const Stat = ({ label, value, sub, accent }) => (
-  <div className="card p-4">
+export const Stat = ({ label, value, sub, accent, onClick }) => (
+  <div
+    onClick={onClick}
+    className={`card p-4 ${onClick ? 'cursor-pointer transition hover:border-indigo-500/60 hover:bg-slate-50/70 dark:hover:bg-slate-800/50' : ''}`}
+  >
     <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
     <div className={`mt-1 text-2xl font-semibold ${accent || ''}`}>{value}</div>
     {sub && <div className="mt-0.5 text-xs text-slate-500">{sub}</div>}
@@ -74,7 +77,88 @@ export function Pager({ page, limit, total, onPage }) {
 
 /** Generic data-loading hook state UI */
 import { useCallback, useEffect, useState } from 'react';
-import api, { errMsg } from '../api';
+import api, { errMsg, inr } from '../api';
+export function ThreeMonthStrip({ months, editable = false, busyMonth = null, onChangeMonth }) {
+  const [openMonth, setOpenMonth] = useState(null);
+  if (!months?.length) return null;
+  const pick = async (m, target) => {
+    setOpenMonth(null);
+    await onChangeMonth?.(m, target);
+  };
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Last 3 months payment status</div>
+        {editable && <span className="text-[11px] text-slate-400">Click any month to edit</span>}
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        {months.map((m) => {
+          const isPaid = m.status === 'PAID';
+          const isPending = m.status === 'PENDING';
+          const box = isPaid
+            ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+            : isPending
+              ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300'
+              : 'border-slate-200 bg-slate-50 text-slate-400 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-500';
+          const dot = isPaid ? 'bg-emerald-500' : isPending ? 'bg-amber-400' : 'bg-slate-400';
+          const isOpen = editable && openMonth === m.month;
+          const isBusy = busyMonth === m.month;
+          return (
+            <div
+              key={m.month}
+              onClick={() => editable && !isBusy && setOpenMonth((cur) => (cur === m.month ? null : m.month))}
+              className={`rounded-lg border p-2.5 text-xs transition ${box} ${editable ? 'cursor-pointer hover:ring-2 hover:ring-indigo-500/40' : ''}`}
+            >
+              <div className="flex items-center justify-between font-semibold">
+                <span>{m.label}</span>
+                <span className={`h-2 w-2 rounded-full ${dot}`} />
+              </div>
+              <div className="mt-1 font-medium">
+                {isBusy ? 'Updating…' : isPaid ? 'Paid' : isPending ? (m.pendingVerification ? 'Pending verification' : 'Pending') : '—'}
+              </div>
+              {m.amount != null && (
+                <div className="mt-0.5 text-[11px] opacity-80">
+                  {inr(m.amount)}{m.paymentCode ? ` · ${m.paymentCode}` : ''}
+                </div>
+              )}
+              {isOpen && (
+                <div className="mt-2 flex flex-wrap gap-1 border-t border-current/15 pt-2" onClick={(e) => e.stopPropagation()}>
+                  {!isPaid && (
+                    <button
+                      type="button"
+                      className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-500"
+                      onClick={() => pick(m, 'PAID')}
+                    >
+                      Mark Paid
+                    </button>
+                  )}
+                  {isPaid && (
+                    <button
+                      type="button"
+                      className="rounded bg-amber-500 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-amber-400"
+                      onClick={() => pick(m, 'PENDING')}
+                    >
+                      Set Pending
+                    </button>
+                  )}
+                  {(isPaid || m.pendingVerification) && (
+                    <button
+                      type="button"
+                      className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-500"
+                      onClick={() => pick(m, 'UNPAID')}
+                    >
+                      Mark Unpaid
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 export function useFetch(url, params, deps = []) {
   const [state, setState] = useState({ data: null, loading: true, error: null });
   const load = useCallback(async () => {

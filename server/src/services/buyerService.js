@@ -52,3 +52,51 @@ export async function getBuyer(id) {
   if (!b) throw notFound('Buyer not found');
   return shape({ ...b.user, buyerProfile: b });
 }
+
+/** Soft-delete a buyer: ends active assignments (returns sets to AVAILABLE), disables login, retains financial/audit records. */
+export async function deleteBuyer(actor, id, ip) {
+  return prisma.$transaction(async (tx) => {
+    const buyer = await tx.buyerProfile.findFirst({ where: { id, deletedAt: null }, include: { user: true } });
+    if (!buyer) throw notFound('Buyer not found');
+
+    const activeAssignments = await tx.buyerAssignment.findMany({
+      where: { buyerId: id, endedAt: null },
+      include: {
+        inventory: { select: { id: true, status: true } },
+        allocations: { where: { state: 'ACTIVE' }, select: { id: true } },
+      },
+    });
+    if (activeAssignments.some((a) => a.allocations.length > 0)) {
+      throw conflict('Buyer has a payment awaiting verification. Verify or reject it first.');
+    }
+
+    const now = new Date();
+    for (const a of activeAssignments) {
+      await tx.buyerAssignment.update({
+        where: { id: a.id },
+        data: { endedAt: now, endReason: 'Buyer deleted by admin' },
+      });
+      await tx.inventory.update({ where: { id: a.inventory.id }, data: { deletedAt: now } });
+      await tx.stockMovement.create({
+        data: {
+          inventoryId: a.inventory.id,
+          type: 'UNASSIGNED',
+          fromStatus: a.inventory.status,
+          toStatus: a.inventory.status,
+          buyerId: id,
+          assignmentId: a.id,
+          actorId: actor.id,
+          reason: `Buyer ${buyer.buyerCode} deleted`,
+        },
+      });
+    }
+
+    await tx.buyerProfile.update({ where: { id }, data: { deletedAt: now } });
+    await tx.user.update({
+      where: { id: buyer.userId },
+      data: { isActive: false, deletedAt: now, tokenVersion: { increment: 1 } },
+    });
+    await audit(actor.id, 'BUYER_DELETED', 'BuyerProfile', id, { buyerCode: buyer.buyerCode, username: buyer.user.username }, ip, tx);
+    return { deleted: true, buyerCode: buyer.buyerCode };
+  });
+}

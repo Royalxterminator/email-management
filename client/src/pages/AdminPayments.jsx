@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check, RotateCcw, X } from 'lucide-react';
 import api, { errMsg, fdt, inr } from '../api';
 import { useApp } from '../context';
 import { Badge, Empty, ErrorBox, Modal, Pager, Spinner, useFetch } from '../components/ui';
@@ -21,7 +21,11 @@ export default function AdminPayments() {
     try {
       const { payment, type } = { payment: confirm.payment, type: confirm.type };
       await api.post(`/payments/${payment.id}/${type}`, type === 'reject' ? { reason } : undefined);
-      toast(type === 'verify' ? `${payment.paymentCode} verified` : `${payment.paymentCode} rejected`);
+      toast(
+        type === 'verify' ? `${payment.paymentCode} verified`
+          : type === 'unverify' ? `${payment.paymentCode} reverted to pending`
+          : `${payment.paymentCode} rejected`,
+      );
       setConfirm(null); setReason(''); reload();
     } catch (e) { toast(errMsg(e), 'error'); } finally { setBusy(false); }
   };
@@ -52,11 +56,19 @@ export default function AdminPayments() {
                     <td className="td">{p.method} · {p.txnRef}</td>
                     <td className="td"><Badge value={p.status} />{p.rejectReason && <div className="text-xs text-slate-500">{p.rejectReason}</div>}</td>
                     <td className="td text-xs">{fdt(p.createdAt)}</td>
-                    <td className="td">{p.status === 'SUBMITTED' && (
-                      <div className="flex gap-1.5">
-                        <button className="btn-primary !px-2.5 !py-1" onClick={() => setConfirm({ type: 'verify', payment: p })}><Check className="h-3.5 w-3.5" />Verify</button>
-                        <button className="btn-ghost !px-2.5 !py-1" onClick={() => setConfirm({ type: 'reject', payment: p })}><X className="h-3.5 w-3.5" />Reject</button>
-                      </div>)}</td>
+                    <td className="td">
+                      {p.status === 'SUBMITTED' && (
+                        <div className="flex gap-1.5">
+                          <button className="btn-primary !px-2.5 !py-1" onClick={() => setConfirm({ type: 'verify', payment: p })}><Check className="h-3.5 w-3.5" />Verify</button>
+                          <button className="btn-ghost !px-2.5 !py-1" onClick={() => setConfirm({ type: 'reject', payment: p })}><X className="h-3.5 w-3.5" />Reject</button>
+                        </div>
+                      )}
+                      {p.status === 'VERIFIED' && (
+                        <button className="btn-ghost !px-2.5 !py-1 text-xs text-amber-600 dark:text-amber-400" onClick={() => setConfirm({ type: 'unverify', payment: p })}>
+                          <RotateCcw className="h-3.5 w-3.5" />Revert to pending
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -66,16 +78,27 @@ export default function AdminPayments() {
         )}
       </div>
       {confirm && (
-        <Modal title={confirm.type === 'verify' ? 'Verify payment' : 'Reject payment'} onClose={() => setConfirm(null)}>
+        <Modal
+          title={confirm.type === 'verify' ? 'Verify payment' : confirm.type === 'unverify' ? 'Revert to pending' : 'Reject payment'}
+          onClose={() => setConfirm(null)}
+        >
           <p className="mb-3 text-sm">
             {confirm.type === 'verify'
-              ? <>Confirm that you have received <b>{inr(confirm.payment.amount)}</b> from {confirm.payment.buyer.buyerCode} (ref <b>{confirm.payment.txnRef}</b>). This advances renewals for {confirm.payment.sets.length} set(s) and cannot be undone.</>
-              : <>Reject {confirm.payment.paymentCode}? The sets will return to pending.</>}
+              ? <>Confirm that you have received <b>{inr(confirm.payment.amount)}</b> from {confirm.payment.buyer.buyerCode}. This advances renewals for {confirm.payment.sets.length} set(s).</>
+              : confirm.type === 'unverify'
+                ? <>Change <b>{confirm.payment.paymentCode}</b> ({inr(confirm.payment.amount)}) back to <b>Pending verification</b>? This undoes the renewal advance for {confirm.payment.sets.length} set(s).</>
+                : <>Reject {confirm.payment.paymentCode}? The sets will return to pending.</>}
           </p>
           {confirm.type === 'reject' && <textarea className="input mb-3" rows={2} placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />}
           <div className="flex justify-end gap-2">
             <button className="btn-ghost" onClick={() => setConfirm(null)}>Cancel</button>
-            <button className={confirm.type === 'verify' ? 'btn-primary' : 'btn-danger'} disabled={busy || (confirm.type === 'reject' && reason.trim().length < 3)} onClick={act}>{busy ? 'Working…' : confirm.type === 'verify' ? 'Verify payment' : 'Reject payment'}</button>
+            <button
+              className={confirm.type === 'verify' ? 'btn-primary' : 'btn-danger'}
+              disabled={busy || (confirm.type === 'reject' && reason.trim().length < 3)}
+              onClick={act}
+            >
+              {busy ? 'Working…' : confirm.type === 'verify' ? 'Verify payment' : confirm.type === 'unverify' ? 'Revert to pending' : 'Reject payment'}
+            </button>
           </div>
         </Modal>
       )}

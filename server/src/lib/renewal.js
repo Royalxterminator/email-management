@@ -23,11 +23,79 @@ export function renewalStatus(a, today, graceDays, { locked = false, inventorySt
  * First payment covers [assignedDate, renewalDate] and does not move the renewal date.
  * Later payments extend from the CURRENT renewal date (never from the payment date).
  */
-export function computeAdvance(a, assignedDateStr) {
+export function computeAdvance(a, assignedDateStr, overrideDays) {
   const renewal = fromDateOnly(a.renewalDate);
+  const days = overrideDays ?? a.billingDays;
   if (!a.paidThrough) {
-    return { periodStart: assignedDateStr, periodEnd: renewal, newRenewalDate: renewal };
+    const newRenewal = overrideDays ? addDays(assignedDateStr, days) : renewal;
+    return { periodStart: assignedDateStr, periodEnd: newRenewal, newRenewalDate: newRenewal };
   }
-  const next = addDays(renewal, a.billingDays);
+  const next = addDays(renewal, days);
   return { periodStart: renewal, periodEnd: next, newRenewalDate: next };
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Computes payment status for the last 3 calendar months (IST) ending with today's month.
+ * Each entry: { month: 'YYYY-MM', label: 'Oct 2026', status: 'PAID' | 'PENDING' | 'NONE', pendingVerification?: boolean, amount?, paymentCode?, paymentDate? }
+ */
+export function computeLastThreeMonths({ today, purchaseDate, allocations = [] }) {
+  const [y0, m0] = today.split('-').map(Number); // 1-based month
+  const months = [];
+  for (let offset = 2; offset >= 0; offset -= 1) {
+    const d = new Date(Date.UTC(y0, m0 - 1 - offset, 1));
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth() + 1;
+    const key = `${y}-${String(m).padStart(2, '0')}`;
+    months.push({ key, label: `${MONTH_NAMES[m - 1]} ${y}` });
+  }
+
+  const startMonth = purchaseDate ? fromDateOnly(purchaseDate).slice(0, 7) : months[0].key;
+
+  return months.map(({ key, label }) => {
+    const matching = allocations.filter((al) => {
+      const p = al.payment;
+      if (!p || (p.status !== 'VERIFIED' && p.status !== 'SUBMITTED')) return false;
+      const pm = p.paymentDate ? fromDateOnly(p.paymentDate).slice(0, 7) : null;
+      return pm === key;
+    });
+
+    const verified = matching.find((al) => al.payment.status === 'VERIFIED');
+    if (verified) {
+      return {
+        month: key,
+        label,
+        status: 'PAID',
+        pendingVerification: false,
+        paymentId: verified.payment.id,
+        amount: verified.amount,
+        paymentCode: verified.payment.paymentCode,
+        paymentDate: verified.payment.paymentDate,
+        verifiedAt: verified.payment.verifiedAt,
+        billingDays: verified.billingDays ?? null,
+      };
+    }
+
+    const submitted = matching.find((al) => al.payment.status === 'SUBMITTED');
+    if (submitted) {
+      return {
+        month: key,
+        label,
+        status: 'PENDING',
+        pendingVerification: true,
+        paymentId: submitted.payment.id,
+        amount: submitted.amount,
+        paymentCode: submitted.payment.paymentCode,
+        paymentDate: submitted.payment.paymentDate,
+        billingDays: submitted.billingDays ?? null,
+      };
+    }
+
+    if (key < startMonth) {
+      return { month: key, label, status: 'NONE', pendingVerification: false };
+    }
+
+    return { month: key, label, status: 'PENDING', pendingVerification: false };
+  });
 }

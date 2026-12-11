@@ -12,7 +12,8 @@
     "start": "node src/index.js",
     "seed": "node prisma/seed.js",
     "migrate": "prisma migrate deploy",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "seed:empty": "node prisma/seed-empty.js"
   },
   "keywords": [],
   "author": "",
