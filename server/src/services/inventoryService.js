@@ -2,7 +2,7 @@ import { prisma, Decimal } from '../lib/prisma.js';
 import { audit } from '../lib/audit.js';
 import { nextCode } from '../lib/codes.js';
 import { encryptSecret, decryptSecret } from '../lib/crypto.js';
-import { addDays, todayIST, toDateOnly } from '../lib/dates.js';
+import { addDays, fromDateOnly, todayIST, toDateOnly } from '../lib/dates.js';
 import { computeLastThreeMonths } from '../lib/renewal.js';
 import { AppError, conflict, notFound } from '../lib/errors.js';
 import { notifyAdmins, notifyUsers } from './notificationService.js';
@@ -28,11 +28,11 @@ const safeSelect = {
   assignments: {
     where: { endedAt: null }, take: 1,
     select: {
-      id: true, assignedAt: true, renewalDate: true, lastPaymentDate: true, price: true,
+      id: true, assignedAt: true, renewalDate: true, paidThrough: true, lastPaymentDate: true, price: true,
       buyer: { select: { id: true, buyerCode: true, user: { select: { name: true } } } },
       allocations: {
-        where: { state: { in: ['ACTIVE', 'FINAL'] } },
-        select: { state: true, payment: { select: { status: true, paymentDate: true } } },
+        where: { state: 'ACTIVE' },
+        select: { id: true },
       },
     },
   },
@@ -54,17 +54,17 @@ const present = ({ assignments, items, ...i }) => {
     };
   });
   const activeEmails = mappedItems.filter((x) => x.status === 'ACTIVE').map((x) => x.email);
-  const currentMonth = todayIST().slice(0, 7);
+  const today = todayIST();
   let currentMonthStatus = null;
   if (a) {
-    const allocs = a.allocations ?? [];
-    const inMonth = allocs.filter((al) => al.payment?.paymentDate?.toISOString().slice(0, 7) === currentMonth);
-    if (inMonth.some((al) => al.payment.status === 'VERIFIED')) currentMonthStatus = 'PAID';
-    else if (inMonth.some((al) => al.payment.status === 'SUBMITTED')) currentMonthStatus = 'PENDING_VERIFICATION';
+    const hasPendingVerify = (a.allocations ?? []).length > 0;
+    const paidUntil = a.paidThrough ? fromDateOnly(a.paidThrough) : null;
+    if (hasPendingVerify) currentMonthStatus = 'PENDING_VERIFICATION';
+    else if (paidUntil && today < paidUntil) currentMonthStatus = 'PAID';
     else currentMonthStatus = 'PENDING';
   }
-  return { ...i, items: mappedItems, itemCounts, emails: activeEmails, emailCount: activeEmails.length, currentMonth, currentMonthStatus, assignment: a && {
-    id: a.id, assignedAt: a.assignedAt, renewalDate: a.renewalDate, lastPaymentDate: a.lastPaymentDate, price: a.price,
+  return { ...i, items: mappedItems, itemCounts, emails: activeEmails, emailCount: activeEmails.length, currentMonth: today.slice(0, 7), currentMonthStatus, assignment: a && {
+    id: a.id, assignedAt: a.assignedAt, renewalDate: a.renewalDate, paidThrough: a.paidThrough, lastPaymentDate: a.lastPaymentDate, price: a.price,
     buyerId: a.buyer.id, buyerCode: a.buyer.buyerCode, buyerName: a.buyer.user.name,
   } };
 };

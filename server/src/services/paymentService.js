@@ -2,7 +2,7 @@ import { prisma, Decimal } from '../lib/prisma.js';
 import { audit } from '../lib/audit.js';
 import { nextCode } from '../lib/codes.js';
 import { AppError, badRequest, conflict, notFound } from '../lib/errors.js';
-import { addDays, istDateString, todayIST, toDateOnly } from '../lib/dates.js';
+import { addDays, fromDateOnly, istDateString, todayIST, toDateOnly } from '../lib/dates.js';
 import { getSetting } from '../lib/settings.js';
 import { computeAdvance, computeLastThreeMonths, isPayable, renewalStatus } from '../lib/renewal.js';
 import { notifyAdmins, notifyUsers } from './notificationService.js';
@@ -280,11 +280,13 @@ export async function buyerSets(buyerId) {
     const emailCount = items.length;
     const totalAmount = new Decimal(a.price).mul(emailCount);
     const payable = !locked && emailCount > 0 && a.inventory.status === 'ASSIGNED' && isPayable(a, today, windowDays);
+    const paidUntil = a.paidThrough ? fromDateOnly(a.paidThrough) : null;
+    const billingStatus = locked ? 'PENDING_VERIFICATION' : (paidUntil && today < paidUntil ? 'PAID' : 'PENDING');
     return {
       assignmentId: a.id, inventoryCode: a.inventory.inventoryCode, items, emails: items.map((i) => i.email),
       emailCount, service: a.inventory.service.name,
       inventoryStatus: a.inventory.status, price: a.price, totalAmount, billingDays: a.billingDays, renewalDate: a.renewalDate, lastPaymentDate: a.lastPaymentDate,
-      paidThrough: a.paidThrough, locked, payable,
+      paidThrough: a.paidThrough, locked, payable, billingStatus,
       pendingPayment: activeAlloc ? {
         paymentCode: activeAlloc.payment.paymentCode,
         paymentDate: activeAlloc.payment.paymentDate,

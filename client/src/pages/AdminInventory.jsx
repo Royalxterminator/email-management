@@ -124,7 +124,7 @@ export default function AdminInventory() {
           {loading ? <Spinner /> : error ? <div className="p-4"><ErrorBox message={error} onRetry={reload} /></div> : data.items.length === 0 ? <Empty title="No sets found" hint="Add a set, or use Add list to buyer for sets you already sold." /> : (
             <>
               <table className="w-full">
-                <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">Set</th><th className="th">Emails</th><th className="th">Service</th><th className="th">Total (Rate)</th><th className="th">This Month</th>{!selectedBuyer && <th className="th">Buyer</th>}<th className="th">Renewal</th><th className="th" /></tr></thead>
+                <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">Set</th><th className="th">Emails</th><th className="th">Service</th><th className="th">Total (Rate)</th><th className="th">Status</th>{!selectedBuyer && <th className="th">Buyer</th>}<th className="th">Renewal</th><th className="th" /></tr></thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {data.items.map((i) => {
                     const mSt = i.currentMonthStatus;
@@ -153,7 +153,7 @@ export default function AdminInventory() {
                       <td className="td">
                         {mSt === 'PAID' ? (
                           <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
-                            <span className="h-2 w-2 rounded-full bg-emerald-500" />Renewed
+                            <span className="h-2 w-2 rounded-full bg-emerald-500" />Paid
                           </span>
                         ) : mSt === 'PENDING_VERIFICATION' ? (
                           <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
