@@ -104,12 +104,15 @@ export default function AdminInventory() {
             <p className="text-xs text-slate-500">Select a buyer to view all their sets, then click any set to inspect its emails.</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {buyers.data.items.map((b) => (
-                <button
+                <div
                   key={b.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => { setSelectedBuyer({ id: b.id, name: b.name, buyerCode: b.buyerCode }); setPage(1); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedBuyer({ id: b.id, name: b.name, buyerCode: b.buyerCode }); setPage(1); } }}
                   onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, buyer: b }); }}
                   title="Left-click to open sets · Right-click for options"
-                  className="card flex items-center justify-between p-4 text-left transition hover:border-indigo-500/60 hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
+                  className="card flex cursor-pointer items-center justify-between gap-2 p-4 text-left transition hover:border-indigo-500/60 hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -121,8 +124,18 @@ export default function AdminInventory() {
                       {b.activeSets} set{b.activeSets === 1 ? '' : 's'}
                     </div>
                   </div>
-                  <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-                </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="btn-ghost !px-2 !py-1 text-xs"
+                      title="Download full buyer data (.txt)"
+                      onClick={(e) => { e.stopPropagation(); downloadBuyerTxt(b).catch((er) => toast(errMsg(er), 'error')); }}
+                    >
+                      <Download className="h-3.5 w-3.5" />.txt
+                    </button>
+                    <ChevronRight className="h-5 w-5 text-slate-400" />
+                  </div>
+                </div>
               ))}
             </div>
             {buyers.data.items.length === 0 && <Empty title="No buyers yet" hint="Click Add buyer above to create your first buyer." />}
