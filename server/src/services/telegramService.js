@@ -9,23 +9,60 @@ import { replaceSetEmail } from './inventoryService.js';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SETTING_KEY = 'telegramBotToken';
+const SESSION_TTL_MS = 10 * 60_000;
+
+export const BTN_REPLACE = '🔄 Replace';
+export const BTN_SEARCH = '🔍 Search';
+export const BTN_ISSUES = '📋 Hold / Wipe / Remove';
+
+export const ADMIN_KEYBOARD = {
+  keyboard: [
+    [{ text: BTN_REPLACE }, { text: BTN_SEARCH }],
+    [{ text: BTN_ISSUES }],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
+const CANCEL_INLINE = {
+  inline_keyboard: [[{ text: '✖ Cancel', callback_data: 'cancel' }]],
+};
 
 export const REP_FORMAT_HELP = [
-  '📋 Replacement Command Format:',
+  '🔄 Easy Ways to Replace an Email (no /rep needed!):',
   '',
-  'Without password:',
-  '/rep old@email.com new@email.com',
-  '',
-  'With optional password:',
-  '/rep old@email.com new@email.com password123',
-  'or',
-  '/rep old@email.com new@email.com,password123',
+  '1️⃣ Tap "📋 Hold / Wipe / Remove" below → tap [🔄 Replace] on any email → paste new email.',
+  '2️⃣ Paste 1 email to search it → tap [🔄 Replace] under it → paste new email.',
+  '3️⃣ Or paste old & new email together in one message:',
+  'old@email.com new@email.com',
+  'old@email.com new@email.com password123',
 ].join('\n');
 
 export const SEARCH_FORMAT_HELP = [
-  '🔍 Search Command Format:',
-  '/search email@domain.com',
+  '🔍 Easy Search:',
+  'Just send any email (or part of an email) directly in chat — no /search needed!',
 ].join('\n');
+
+// Per-admin interactive prompt state: telegramId -> { mode, itemId?, oldEmail?, expiresAt }
+const adminSessions = new Map();
+
+function getSession(telegramId) {
+  const s = adminSessions.get(telegramId);
+  if (!s) return null;
+  if (s.expiresAt < Date.now()) {
+    adminSessions.delete(telegramId);
+    return null;
+  }
+  return s;
+}
+
+function setSession(telegramId, data) {
+  adminSessions.set(telegramId, { ...data, expiresAt: Date.now() + SESSION_TTL_MS });
+}
+
+export function clearTelegramSessions() {
+  adminSessions.clear();
+}
 
 async function defaultTransport(token, method, payload, signal) {
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
@@ -84,13 +121,14 @@ async function getBotProfile(token) {
   }
 }
 
-async function sendChatMessage(chatId, text, tokenOverride = null) {
+async function sendChatMessage(chatId, text, { tokenOverride = null, replyMarkup = null } = {}) {
   const token = tokenOverride || (await resolveBotToken()).token;
   if (!token) throw new Error('Telegram bot token is not configured');
   return transport(token, 'sendMessage', {
     chat_id: chatId,
     text,
     disable_web_page_preview: true,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
   });
 }
 
@@ -139,6 +177,7 @@ export async function getTelegramStatus(user) {
 export async function unlinkTelegram(user, ip) {
   const existing = await prisma.telegramAccount.findUnique({ where: { userId: user.id } });
   if (existing) {
+    adminSessions.delete(existing.telegramId);
     await prisma.telegramAccount.delete({ where: { userId: user.id } });
     await audit(user.id, 'TELEGRAM_UNLINKED', 'TelegramAccount', existing.id, { telegramId: existing.telegramId }, ip);
   }
@@ -186,9 +225,9 @@ export async function updateBotToken(actor, rawToken, ip) {
   };
 }
 
-async function deliverNotificationRow(notif, telegramId, token) {
+async function deliverNotificationRow(notif, telegramId, token, replyMarkup = null) {
   try {
-    await sendChatMessage(telegramId, notif.body, token);
+    await sendChatMessage(telegramId, notif.body, { tokenOverride: token, replyMarkup });
     await prisma.notification.update({
       where: { id: notif.id },
       data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
@@ -211,7 +250,7 @@ async function deliverNotificationRow(notif, telegramId, token) {
  * Queue and immediately attempt sending a Telegram DM to a user (if linked).
  * Never throws — if Telegram is unreachable, the notification stays FAILED for background retry.
  */
-export async function sendTelegramToUser(userId, title, text) {
+export async function sendTelegramToUser(userId, title, text, { replyMarkup = null } = {}) {
   try {
     const acct = await prisma.telegramAccount.findUnique({ where: { userId } });
     if (!acct) return { sent: false, skipped: 'not_linked' };
@@ -227,20 +266,20 @@ export async function sendTelegramToUser(userId, title, text) {
       });
       return { sent: false, skipped: 'no_token' };
     }
-    return await deliverNotificationRow(notif, acct.telegramId, token);
+    return await deliverNotificationRow(notif, acct.telegramId, token, replyMarkup);
   } catch (e) {
     return { sent: false, error: e.message };
   }
 }
 
 /** Notify all active linked admins on Telegram (best-effort, non-blocking). */
-export async function sendTelegramToAdmins(title, text) {
+export async function sendTelegramToAdmins(title, text, { replyMarkup = null } = {}) {
   try {
     const admins = await prisma.user.findMany({
       where: { role: { in: ['ADMIN', 'SUPER_ADMIN'] }, isActive: true, deletedAt: null, telegramAccount: { isNot: null } },
       select: { id: true },
     });
-    await Promise.all(admins.map((a) => sendTelegramToUser(a.id, title, text)));
+    await Promise.all(admins.map((a) => sendTelegramToUser(a.id, title, text, { replyMarkup })));
   } catch {
     // Non-fatal
   }
@@ -271,45 +310,49 @@ export async function flushPendingTelegramNotifications() {
   return delivered;
 }
 
+/** Parse single new-email + optional password (e.g. "new@x.com", "new@x.com pass", "new@x.com,pass", "new@x.com:pass"). */
+export function parseSingleEmailAndPass(rawText) {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) return null;
+  const spaced = trimmed.match(/^(\S+)\s+([\s\S]+)$/);
+  if (spaced) {
+    const email = spaced[1].replace(/[,:]+$/, '').trim();
+    const credential = spaced[2].trim();
+    return { email, credential: credential || undefined };
+  }
+  const sepIdx = trimmed.search(/[,:]/);
+  if (sepIdx !== -1) {
+    const email = trimmed.slice(0, sepIdx).trim();
+    const credential = trimmed.slice(sepIdx + 1).trim();
+    return { email, credential: credential || undefined };
+  }
+  return { email: trimmed, credential: undefined };
+}
+
+/** Parse two-email replacement: "old@x.com new@x.com [pass]" (supports space, newline, comma, colon). */
 export function parseRepArgs(rawArgs) {
   const trimmed = (rawArgs || '').trim();
   if (!trimmed) return null;
-  const first = trimmed.match(/^(\S+)\s+([\s\S]+)$/);
+  const first = trimmed.match(/^(\S+)[\s,]+([\s\S]+)$/);
   if (!first) return null;
 
   const oldEmail = first[1].replace(/[,:]+$/, '').trim();
-  const rest = first[2].trim();
+  const rest = first[2].replace(/^->\s*/, '').trim();
   if (!rest) return null;
 
-  let newEmail = '';
-  let credential = '';
-
-  const spaced = rest.match(/^(\S+)\s+([\s\S]+)$/);
-  if (spaced) {
-    newEmail = spaced[1].replace(/[,:]+$/, '').trim();
-    credential = spaced[2].trim();
-  } else {
-    const sepIdx = rest.search(/[,:]/);
-    if (sepIdx !== -1) {
-      newEmail = rest.slice(0, sepIdx).trim();
-      credential = rest.slice(sepIdx + 1).trim();
-    } else {
-      newEmail = rest;
-    }
-  }
-
-  if (!oldEmail || !newEmail) return null;
-  return { oldEmail, newEmail, credential: credential || undefined };
+  const parsedNew = parseSingleEmailAndPass(rest);
+  if (!parsedNew || !oldEmail || !parsedNew.email) return null;
+  return { oldEmail, newEmail: parsedNew.email, credential: parsedNew.credential };
 }
 
 function adminWelcomeText(user) {
   return [
     `✅ Linked as Admin (${user.name} · @${user.username})`,
     '',
-    'Commands:',
-    '• /rep — show replacement command format',
-    '• /rep old@email.com new@email.com [password] — replace email on web & notify buyer',
-    '• /search email@domain.com — check buyer name & set for any email',
+    'No commands needed — just paste or tap:',
+    '• Paste 1 email → instant Search + [🔄 Replace] button',
+    '• Paste 2 emails ("old@x.com new@x.com [pass]") → instant Replace',
+    '• Or use the buttons at the bottom of your screen!',
   ].join('\n');
 }
 
@@ -322,21 +365,91 @@ function buyerWelcomeText(user) {
   ].join('\n');
 }
 
+const ITEM_WITH_BUYER_INCLUDE = {
+  inventory: {
+    select: {
+      id: true,
+      inventoryCode: true,
+      status: true,
+      service: { select: { name: true } },
+      assignments: {
+        where: { endedAt: null },
+        take: 1,
+        select: {
+          buyer: {
+            select: {
+              buyerCode: true,
+              user: { select: { id: true, name: true, telegramAccount: { select: { id: true } } } },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+async function executeReplaceForMatch(adminUser, match, newEmail, credential) {
+  if (!EMAIL_RE.test(newEmail)) {
+    return { ok: false, text: `❌ Invalid new email address: ${newEmail}` };
+  }
+  if (match.email.toLowerCase() === newEmail.toLowerCase()) {
+    return { ok: false, text: '❌ Old email and new email cannot be the same.' };
+  }
+
+  const buyer = match.inventory.assignments[0]?.buyer ?? null;
+  try {
+    await replaceSetEmail(
+      adminUser,
+      match.inventory.id,
+      match.id,
+      { email: newEmail, credential, reason: 'Replaced via Telegram bot' },
+      'telegram',
+    );
+  } catch (e) {
+    return { ok: false, text: `❌ Could not replace email: ${e.message || 'Unknown error'}` };
+  }
+
+  const buyerLabel = buyer ? `${buyer.user.name} (${buyer.buyerCode})` : 'Unassigned';
+  const notifyStatus = !buyer
+    ? 'No buyer assigned'
+    : buyer.user.telegramAccount
+      ? 'Website + Telegram'
+      : 'Website (Buyer has not linked Telegram yet)';
+
+  return {
+    ok: true,
+    text: [
+      '✅ Email Replaced',
+      '',
+      `Buyer: ${buyerLabel}`,
+      `Set: ${match.inventory.inventoryCode} (${match.inventory.service.name})`,
+      `Old email: ${match.email}`,
+      `New email: ${newEmail}`,
+      `Password: ${credential ? 'Set' : 'Not set'}`,
+      `Notified: ${notifyStatus}`,
+    ].join('\n'),
+  };
+}
+
 async function handleStartCommand(telegramId, argText) {
+  adminSessions.delete(telegramId);
   const codeArg = (argText || '').trim().toUpperCase();
   if (codeArg) {
     const linkRow = await prisma.telegramLinkCode.findUnique({
       where: { codeHash: sha256(codeArg) },
     });
     if (!linkRow || linkRow.usedAt || linkRow.expiresAt < new Date()) {
-      return '❌ Invalid or expired link code.\nGenerate a fresh code from the MailStock website and send /start <CODE>.';
+      return {
+        text: '❌ Invalid or expired link code.\nGenerate a fresh code from the MailStock website and send /start <CODE>.',
+        replyMarkup: null,
+      };
     }
     const targetUser = await prisma.user.findUnique({
       where: { id: linkRow.userId },
       include: { buyerProfile: true },
     });
     if (!targetUser || !targetUser.isActive || targetUser.deletedAt) {
-      return '❌ Account is inactive or not found.';
+      return { text: '❌ Account is inactive or not found.', replyMarkup: null };
     }
 
     await prisma.$transaction(async (tx) => {
@@ -353,9 +466,11 @@ async function handleStartCommand(telegramId, argText) {
       await audit(targetUser.id, 'TELEGRAM_LINKED', 'TelegramAccount', created.id, { telegramId }, 'telegram', tx);
     });
 
-    return targetUser.role === 'ADMIN' || targetUser.role === 'SUPER_ADMIN'
-      ? adminWelcomeText(targetUser)
-      : buyerWelcomeText(targetUser);
+    const isAdmin = targetUser.role === 'ADMIN' || targetUser.role === 'SUPER_ADMIN';
+    return {
+      text: isAdmin ? adminWelcomeText(targetUser) : buyerWelcomeText(targetUser),
+      replyMarkup: isAdmin ? ADMIN_KEYBOARD : null,
+    };
   }
 
   const acct = await prisma.telegramAccount.findUnique({
@@ -364,31 +479,33 @@ async function handleStartCommand(telegramId, argText) {
   });
   const linkedUser = acct?.user && acct.user.isActive && !acct.user.deletedAt ? acct.user : null;
   if (!linkedUser) {
-    return [
-      '👋 Welcome to MailStock Bot!',
-      '',
-      'Your Telegram is not linked yet:',
-      '1. Sign in on the MailStock website',
-      '2. Open Settings (Admin) or Notifications (Buyer) → Connect Telegram',
-      '3. Send /start <CODE> here',
-    ].join('\n');
+    return {
+      text: [
+        '👋 Welcome to MailStock Bot!',
+        '',
+        'Your Telegram is not linked yet:',
+        '1. Sign in on the MailStock website',
+        '2. Open Settings (Admin) or Notifications (Buyer) → Connect Telegram',
+        '3. Tap "Open in Telegram" or send /start <CODE> here',
+      ].join('\n'),
+      replyMarkup: null,
+    };
   }
 
-  return linkedUser.role === 'ADMIN' || linkedUser.role === 'SUPER_ADMIN'
-    ? adminWelcomeText(linkedUser)
-    : buyerWelcomeText(linkedUser);
+  const isAdmin = linkedUser.role === 'ADMIN' || linkedUser.role === 'SUPER_ADMIN';
+  return {
+    text: isAdmin ? adminWelcomeText(linkedUser) : buyerWelcomeText(linkedUser),
+    replyMarkup: isAdmin ? ADMIN_KEYBOARD : null,
+  };
 }
 
 async function handleRepCommand(adminUser, argText) {
   const parsed = parseRepArgs(argText);
-  if (!parsed) return REP_FORMAT_HELP;
+  if (!parsed) return { text: REP_FORMAT_HELP, replyMarkup: ADMIN_KEYBOARD };
 
   const { oldEmail, newEmail, credential } = parsed;
   if (!EMAIL_RE.test(oldEmail) || !EMAIL_RE.test(newEmail)) {
-    return `❌ Please enter valid email addresses.\n\n${REP_FORMAT_HELP}`;
-  }
-  if (oldEmail.toLowerCase() === newEmail.toLowerCase()) {
-    return '❌ Old email and new email cannot be the same.';
+    return { text: `❌ Please enter valid email addresses.\n\n${REP_FORMAT_HELP}`, replyMarkup: ADMIN_KEYBOARD };
   }
 
   const matches = await prisma.setItem.findMany({
@@ -396,117 +513,49 @@ async function handleRepCommand(adminUser, argText) {
       email: { equals: oldEmail, mode: 'insensitive' },
       inventory: { deletedAt: null },
     },
-    include: {
-      inventory: {
-        select: {
-          id: true,
-          inventoryCode: true,
-          service: { select: { name: true } },
-          assignments: {
-            where: { endedAt: null },
-            take: 1,
-            select: {
-              buyer: {
-                select: {
-                  buyerCode: true,
-                  user: { select: { id: true, name: true, telegramAccount: { select: { id: true } } } },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
+    include: ITEM_WITH_BUYER_INCLUDE,
   });
 
   if (matches.length === 0) {
-    return `❌ Email not found in any active set: ${oldEmail}`;
+    return { text: `❌ Email not found in any active set: ${oldEmail}`, replyMarkup: ADMIN_KEYBOARD };
   }
   if (matches.length > 1) {
-    const lines = matches.map((m) => {
+    const buttons = matches.slice(0, 8).map((m) => {
       const b = m.inventory.assignments[0]?.buyer;
-      const buyerTxt = b ? `${b.user.name} (${b.buyerCode})` : 'Unassigned';
-      return `• ${m.inventory.inventoryCode} (${m.inventory.service.name}) — ${buyerTxt}`;
+      const buyerTxt = b ? b.user.name : 'Unassigned';
+      return [{ text: `🔄 ${m.inventory.inventoryCode} (${m.inventory.service.name}) · ${buyerTxt}`, callback_data: `rep:${m.id}` }];
     });
-    return [
-      `⚠️ ${oldEmail} exists in multiple services. Please replace it from the website for the specific set:`,
-      ...lines,
-    ].join('\n');
+    return {
+      text: `⚠️ ${oldEmail} exists in ${matches.length} sets. Tap which one to replace:`,
+      replyMarkup: { inline_keyboard: buttons },
+    };
   }
 
-  const match = matches[0];
-  const buyer = match.inventory.assignments[0]?.buyer ?? null;
-
-  try {
-    await replaceSetEmail(
-      adminUser,
-      match.inventory.id,
-      match.id,
-      { email: newEmail, credential, reason: 'Replaced via Telegram bot' },
-      'telegram',
-    );
-  } catch (e) {
-    return `❌ Could not replace email: ${e.message || 'Unknown error'}`;
-  }
-
-  const buyerLabel = buyer ? `${buyer.user.name} (${buyer.buyerCode})` : 'Unassigned';
-  const notifyStatus = !buyer
-    ? 'No buyer assigned'
-    : buyer.user.telegramAccount
-      ? 'Website + Telegram'
-      : 'Website (Buyer has not linked Telegram yet)';
-
-  return [
-    '✅ Email Replaced',
-    '',
-    `Buyer: ${buyerLabel}`,
-    `Set: ${match.inventory.inventoryCode} (${match.inventory.service.name})`,
-    `Old email: ${match.email}`,
-    `New email: ${newEmail}`,
-    `Password: ${credential ? 'Set' : 'Not set'}`,
-    `Notified: ${notifyStatus}`,
-  ].join('\n');
+  const res = await executeReplaceForMatch(adminUser, matches[0], newEmail, credential);
+  return { text: res.text, replyMarkup: ADMIN_KEYBOARD };
 }
 
-async function handleSearchCommand(argText) {
+async function handleSearchQuery(argText) {
   const query = (argText || '').trim();
-  if (!query) return SEARCH_FORMAT_HELP;
-
-  const includeShape = {
-    inventory: {
-      select: {
-        id: true,
-        inventoryCode: true,
-        status: true,
-        service: { select: { name: true } },
-        assignments: {
-          where: { endedAt: null },
-          take: 1,
-          select: {
-            buyer: { select: { buyerCode: true, user: { select: { name: true } } } },
-          },
-        },
-      },
-    },
-  };
+  if (!query) return { text: SEARCH_FORMAT_HELP, replyMarkup: ADMIN_KEYBOARD };
 
   let matches = await prisma.setItem.findMany({
     where: { email: { equals: query, mode: 'insensitive' }, inventory: { deletedAt: null } },
-    include: includeShape,
+    include: ITEM_WITH_BUYER_INCLUDE,
     take: 10,
   });
 
   if (matches.length === 0) {
     matches = await prisma.setItem.findMany({
       where: { email: { contains: query, mode: 'insensitive' }, inventory: { deletedAt: null } },
-      include: includeShape,
+      include: ITEM_WITH_BUYER_INCLUDE,
       orderBy: { email: 'asc' },
       take: 10,
     });
   }
 
   if (matches.length === 0) {
-    return `🔍 No email found matching: ${query}`;
+    return { text: `🔍 No email found matching: ${query}`, replyMarkup: ADMIN_KEYBOARD };
   }
 
   const blocks = matches.map((m) => {
@@ -520,58 +569,310 @@ async function handleSearchCommand(argText) {
     ].join('\n');
   });
 
+  const buttons = matches.slice(0, 6).map((m) => [
+    { text: `🔄 Replace ${m.email}`, callback_data: `rep:${m.id}` },
+  ]);
+
   const header = matches.length === 1 ? '🔍 Email Found:' : `🔍 Found ${matches.length} matching emails:`;
-  return `${header}\n\n${blocks.join('\n\n')}`;
+  return {
+    text: `${header}\n\n${blocks.join('\n\n')}`,
+    replyMarkup: { inline_keyboard: buttons },
+  };
+}
+
+async function handlePendingIssuesList() {
+  const rows = await prisma.setItem.findMany({
+    where: {
+      status: { in: ['HOLD', 'WIPED', 'REMOVED'] },
+      inventory: { deletedAt: null },
+    },
+    orderBy: [{ statusUpdatedAt: 'desc' }, { createdAt: 'desc' }],
+    take: 10,
+    include: {
+      ...ITEM_WITH_BUYER_INCLUDE,
+      reportedByBuyer: { select: { buyerCode: true, user: { select: { name: true } } } },
+    },
+  });
+
+  if (rows.length === 0) {
+    return {
+      text: '✅ No emails currently in Hold, Wipe, or Remove.',
+      replyMarkup: ADMIN_KEYBOARD,
+    };
+  }
+
+  const lines = rows.map((r, idx) => {
+    const b = r.reportedByBuyer || r.inventory.assignments[0]?.buyer;
+    const buyerTxt = b ? `${b.user.name} (${b.buyerCode})` : 'Unassigned';
+    return `${idx + 1}. [${r.status}] ${r.email}\n   ${buyerTxt} · ${r.inventory.inventoryCode} (${r.inventory.service.name})`;
+  });
+
+  const buttons = rows.map((r) => [
+    { text: `🔄 Replace ${r.email}`, callback_data: `rep:${r.id}` },
+  ]);
+
+  return {
+    text: `📋 Reported Emails (tap any email below to replace it):\n\n${lines.join('\n\n')}`,
+    replyMarkup: { inline_keyboard: buttons },
+  };
+}
+
+async function promptNewEmailForItem(telegramId, item) {
+  const buyer = item.inventory.assignments[0]?.buyer;
+  const buyerLabel = buyer ? `${buyer.user.name} (${buyer.buyerCode})` : 'Unassigned';
+  setSession(telegramId, { mode: 'AWAIT_NEW_EMAIL', itemId: item.id, oldEmail: item.email });
+  return {
+    text: [
+      `🔄 Replacing: ${item.email}`,
+      `Buyer: ${buyerLabel} · ${item.inventory.inventoryCode} (${item.inventory.service.name})`,
+      '',
+      'Send the NEW email now:',
+      '• new@email.com',
+      '• new@email.com password123 (with optional password)',
+    ].join('\n'),
+    replyMarkup: CANCEL_INLINE,
+  };
+}
+
+async function handleAdminPlainText(telegramId, adminUser, text) {
+  // 1. Bottom keyboard buttons always take priority and reset any stale prompt
+  if (text === BTN_ISSUES || text.toLowerCase() === 'issues') {
+    adminSessions.delete(telegramId);
+    return handlePendingIssuesList();
+  }
+  if (text === BTN_SEARCH) {
+    setSession(telegramId, { mode: 'AWAIT_SEARCH' });
+    return {
+      text: '🔍 Send the email (or part of an email) to check Buyer & Set:',
+      replyMarkup: CANCEL_INLINE,
+    };
+  }
+  if (text === BTN_REPLACE) {
+    setSession(telegramId, { mode: 'AWAIT_OLD_EMAIL' });
+    return {
+      text: [
+        '🔄 Send the OLD email to replace:',
+        '(Tip: you can also paste "old@mail.com new@mail.com" together anytime!)',
+      ].join('\n'),
+      replyMarkup: CANCEL_INLINE,
+    };
+  }
+
+  // 2. Active step-by-step prompt
+  const session = getSession(telegramId);
+  if (session?.mode === 'AWAIT_SEARCH') {
+    adminSessions.delete(telegramId);
+    return handleSearchQuery(text);
+  }
+
+  if (session?.mode === 'AWAIT_OLD_EMAIL') {
+    const maybeBoth = parseRepArgs(text);
+    if (maybeBoth && EMAIL_RE.test(maybeBoth.oldEmail) && EMAIL_RE.test(maybeBoth.newEmail)) {
+      adminSessions.delete(telegramId);
+      return handleRepCommand(adminUser, text);
+    }
+    const oldCandidate = text.trim();
+    if (!EMAIL_RE.test(oldCandidate)) {
+      return {
+        text: '❌ Please send a valid email address (e.g. user@domain.com), or tap Cancel.',
+        replyMarkup: CANCEL_INLINE,
+      };
+    }
+    const matches = await prisma.setItem.findMany({
+      where: { email: { equals: oldCandidate, mode: 'insensitive' }, inventory: { deletedAt: null } },
+      include: ITEM_WITH_BUYER_INCLUDE,
+    });
+    if (matches.length === 0) {
+      return {
+        text: `❌ Email not found in any set: ${oldCandidate}\nSend another email or tap Cancel.`,
+        replyMarkup: CANCEL_INLINE,
+      };
+    }
+    if (matches.length > 1) {
+      adminSessions.delete(telegramId);
+      const buttons = matches.slice(0, 8).map((m) => {
+        const b = m.inventory.assignments[0]?.buyer;
+        return [{ text: `🔄 ${m.inventory.inventoryCode} (${m.inventory.service.name}) · ${b ? b.user.name : 'Unassigned'}`, callback_data: `rep:${m.id}` }];
+      });
+      return {
+        text: `⚠️ Found ${oldCandidate} in ${matches.length} sets. Tap which one to replace:`,
+        replyMarkup: { inline_keyboard: buttons },
+      };
+    }
+    return promptNewEmailForItem(telegramId, matches[0]);
+  }
+
+  if (session?.mode === 'AWAIT_NEW_EMAIL') {
+    // Handle if admin pasted "old@x.com new@x.com [pass]" even though oldEmail was already chosen
+    const maybePair = parseRepArgs(text);
+    let newEmail = '';
+    let credential;
+    if (
+      maybePair &&
+      EMAIL_RE.test(maybePair.oldEmail) &&
+      EMAIL_RE.test(maybePair.newEmail) &&
+      maybePair.oldEmail.toLowerCase() !== maybePair.newEmail.toLowerCase()
+    ) {
+      if (maybePair.oldEmail.toLowerCase() !== session.oldEmail.toLowerCase()) {
+        adminSessions.delete(telegramId);
+        return handleRepCommand(adminUser, text);
+      }
+      newEmail = maybePair.newEmail;
+      credential = maybePair.credential;
+    } else {
+      const parsed = parseSingleEmailAndPass(text);
+      newEmail = parsed?.email || '';
+      credential = parsed?.credential;
+    }
+
+    if (!EMAIL_RE.test(newEmail)) {
+      return {
+        text: `❌ "${newEmail}" is not a valid email.\nSend "new@email.com" (or "new@email.com password123"), or tap Cancel.`,
+        replyMarkup: CANCEL_INLINE,
+      };
+    }
+
+    const item = await prisma.setItem.findFirst({
+      where: { id: session.itemId, inventory: { deletedAt: null } },
+      include: ITEM_WITH_BUYER_INCLUDE,
+    });
+    adminSessions.delete(telegramId);
+    if (!item) {
+      return { text: '❌ That email/set no longer exists.', replyMarkup: ADMIN_KEYBOARD };
+    }
+    const res = await executeReplaceForMatch(adminUser, item, newEmail, credential);
+    return { text: res.text, replyMarkup: ADMIN_KEYBOARD };
+  }
+
+  // 3. No active session -> Smart Auto-Detect!
+  //    - 2 valid emails ("old@x.com new@x.com [optionalPass]") -> instant Replace!
+  //    - 1 email (or partial query) -> instant Search + [🔄 Replace] button!
+  const maybeRep = parseRepArgs(text);
+  if (maybeRep && EMAIL_RE.test(maybeRep.oldEmail) && EMAIL_RE.test(maybeRep.newEmail)) {
+    return handleRepCommand(adminUser, text);
+  }
+  if (maybeRep && EMAIL_RE.test(maybeRep.oldEmail) && !EMAIL_RE.test(maybeRep.newEmail)) {
+    return {
+      text: [
+        `⚠️ Looks like you sent 1 email ("${maybeRep.oldEmail}") plus extra text without a second email.`,
+        '',
+        '• To search: send just the email',
+        '• To replace: send "old@mail.com new@mail.com" (or tap 🔄 Replace below)',
+      ].join('\n'),
+      replyMarkup: ADMIN_KEYBOARD,
+    };
+  }
+
+  return handleSearchQuery(text);
 }
 
 /**
  * Process an incoming Telegram message object and return the reply string (also sending it to chat.id).
- * Exported directly so automated tests can verify command logic end-to-end without external polling.
  */
 export async function handleTelegramMessage(msg, { sendReply = true } = {}) {
   const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
   const chatId = msg?.chat?.id;
   if (!text || chatId === undefined || chatId === null) return null;
-  if (!text.startsWith('/')) return null;
 
   const telegramId = String(msg.from?.id ?? chatId);
-  const cmdMatch = text.match(/^\/([a-zA-Z0-9_]+)(?:@\S+)?(?:\s+([\s\S]*))?$/);
-  if (!cmdMatch) return null;
+  let out = null;
 
-  const cmd = cmdMatch[1].toLowerCase();
-  const argText = (cmdMatch[2] || '').trim();
+  if (text.startsWith('/')) {
+    const cmdMatch = text.match(/^\/([a-zA-Z0-9_]+)(?:@\S+)?(?:\s+([\s\S]*))?$/);
+    if (!cmdMatch) return null;
+    const cmd = cmdMatch[1].toLowerCase();
+    const argText = (cmdMatch[2] || '').trim();
 
-  let reply = null;
-
-  if (cmd === 'start' || cmd === 'help') {
-    reply = await handleStartCommand(telegramId, cmd === 'start' ? argText : '');
-  } else if (cmd === 'rep' || cmd === 'replace' || cmd === 'search') {
-    const acct = await prisma.telegramAccount.findUnique({
-      where: { telegramId },
-      include: { user: true },
-    });
-    const linkedUser = acct?.user && acct.user.isActive && !acct.user.deletedAt ? acct.user : null;
-    if (!linkedUser) {
-      reply = '🔒 Unauthorized. Link your Admin account from Website → Settings → Telegram Bot first.';
-    } else if (linkedUser.role !== 'ADMIN' && linkedUser.role !== 'SUPER_ADMIN') {
-      reply = '🔒 Admin access required for this command.';
-    } else if (cmd === 'search') {
-      reply = await handleSearchCommand(argText);
+    if (cmd === 'start' || cmd === 'help' || cmd === 'menu') {
+      out = await handleStartCommand(telegramId, cmd === 'start' ? argText : '');
+    } else if (cmd === 'cancel') {
+      adminSessions.delete(telegramId);
+      out = { text: '✖ Cancelled.', replyMarkup: ADMIN_KEYBOARD };
+    } else if (cmd === 'rep' || cmd === 'replace' || cmd === 'search' || cmd === 'issues') {
+      adminSessions.delete(telegramId);
+      const acct = await prisma.telegramAccount.findUnique({ where: { telegramId }, include: { user: true } });
+      const linkedUser = acct?.user && acct.user.isActive && !acct.user.deletedAt ? acct.user : null;
+      if (!linkedUser) {
+        out = { text: '🔒 Unauthorized. Link your Admin account from Website → Settings → Telegram Bot first.' };
+      } else if (linkedUser.role !== 'ADMIN' && linkedUser.role !== 'SUPER_ADMIN') {
+        out = { text: '🔒 Admin access required for this command.' };
+      } else if (cmd === 'search') {
+        out = await handleSearchQuery(argText);
+      } else if (cmd === 'issues') {
+        out = await handlePendingIssuesList();
+      } else {
+        out = await handleRepCommand(linkedUser, argText);
+      }
     } else {
-      reply = await handleRepCommand(linkedUser, argText);
+      out = { text: 'Just paste an email to search, paste "old@mail.com new@mail.com" to replace, or use the buttons below!' };
     }
   } else {
-    reply = 'Unknown command. Available commands: /start, /rep, /search';
+    const acct = await prisma.telegramAccount.findUnique({ where: { telegramId }, include: { user: true } });
+    const linkedUser = acct?.user && acct.user.isActive && !acct.user.deletedAt ? acct.user : null;
+    if (!linkedUser) {
+      out = { text: '🔒 Link your account first from the MailStock website (Settings or Notifications → Connect Telegram).' };
+    } else if (linkedUser.role !== 'ADMIN' && linkedUser.role !== 'SUPER_ADMIN') {
+      out = { text: '✅ Your Telegram is connected! You will automatically receive email replacement updates here.' };
+    } else {
+      out = await handleAdminPlainText(telegramId, linkedUser, text);
+    }
   }
 
-  if (reply && sendReply) {
+  if (out?.text && sendReply) {
     try {
-      await sendChatMessage(chatId, reply);
+      await sendChatMessage(chatId, out.text, { replyMarkup: out.replyMarkup ?? null });
     } catch (e) {
       console.error('[telegram] failed to send reply:', e.message);
     }
   }
-  return reply;
+  return out?.text ?? null;
+}
+
+/** Process an inline button tap (callback_query) such as [🔄 Replace <email>] or [✖ Cancel]. */
+export async function handleTelegramCallback(cb, { sendReply = true } = {}) {
+  const data = typeof cb?.data === 'string' ? cb.data : '';
+  const chatId = cb?.message?.chat?.id;
+  const telegramId = String(cb?.from?.id ?? chatId ?? '');
+  if (!data || chatId === undefined || chatId === null) return null;
+
+  const { token } = await resolveBotToken();
+  if (token && cb.id && sendReply) {
+    transport(token, 'answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+  }
+
+  const acct = await prisma.telegramAccount.findUnique({ where: { telegramId }, include: { user: true } });
+  const linkedUser = acct?.user && acct.user.isActive && !acct.user.deletedAt ? acct.user : null;
+  if (!linkedUser || (linkedUser.role !== 'ADMIN' && linkedUser.role !== 'SUPER_ADMIN')) {
+    const msg = '🔒 Admin access required.';
+    if (sendReply) await sendChatMessage(chatId, msg).catch(() => {});
+    return msg;
+  }
+
+  let out = null;
+  if (data === 'cancel') {
+    adminSessions.delete(telegramId);
+    out = { text: '✖ Cancelled.', replyMarkup: ADMIN_KEYBOARD };
+  } else if (data.startsWith('rep:')) {
+    const itemId = data.slice(4).trim();
+    const item = await prisma.setItem.findFirst({
+      where: { id: itemId, inventory: { deletedAt: null } },
+      include: ITEM_WITH_BUYER_INCLUDE,
+    });
+    if (!item) {
+      out = { text: '❌ That email/set was not found or was deleted.', replyMarkup: ADMIN_KEYBOARD };
+    } else {
+      out = await promptNewEmailForItem(telegramId, item);
+    }
+  }
+
+  if (out?.text && sendReply) {
+    try {
+      await sendChatMessage(chatId, out.text, { replyMarkup: out.replyMarkup ?? null });
+    } catch (e) {
+      console.error('[telegram] failed to send callback reply:', e.message);
+    }
+  }
+  return out?.text ?? null;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -598,6 +899,13 @@ async function runPollingLoop(gen) {
     if (!webhookCleared) {
       try {
         await transport(token, 'deleteWebhook', { drop_pending_updates: false });
+        await transport(token, 'setMyCommands', {
+          commands: [
+            { command: 'start', description: 'Show quick action buttons' },
+            { command: 'issues', description: 'View Hold / Wipe / Remove emails to replace' },
+            { command: 'cancel', description: 'Cancel current prompt' },
+          ],
+        }).catch(() => {});
         const me = await getBotProfile(token);
         console.log(`[telegram] Bot polling active${me?.username ? ` as @${me.username}` : ''}`);
       } catch (e) {
@@ -612,7 +920,7 @@ async function runPollingLoop(gen) {
       const updates = await transport(
         token,
         'getUpdates',
-        { offset, timeout: 25, allowed_updates: ['message'] },
+        { offset, timeout: 25, allowed_updates: ['message', 'callback_query'] },
         controller.signal,
       );
       if (gen !== pollGeneration) break;
@@ -621,13 +929,14 @@ async function runPollingLoop(gen) {
           offset = Math.max(offset, u.update_id + 1);
           if (u.message) {
             await handleTelegramMessage(u.message, { sendReply: true });
+          } else if (u.callback_query) {
+            await handleTelegramCallback(u.callback_query, { sendReply: true });
           }
         }
       }
     } catch (e) {
       if (controller.signal.aborted || gen !== pollGeneration) break;
       if (e.telegramCode === 409) {
-        // Another instance (e.g. rolling deploy overlap) is temporarily polling; back off quietly.
         await sleep(5_000);
       } else if (e.telegramCode === 401 || e.telegramCode === 404) {
         console.error('[telegram] Bot token unauthorized:', e.message);

@@ -224,14 +224,13 @@ export default function AdminSettings() {
                 )}
               </div>
 
-              {/* Step 3: Command Reference */}
+              {/* Step 3: How to Use Reference */}
               <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
-                <div className="font-semibold text-slate-700 dark:text-slate-200">Bot Commands</div>
-                <div className="space-y-1 font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">/rep</span> — show command format</div>
-                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">/rep old@mail.com new@mail.com</span> — replace email & notify buyer</div>
-                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">/rep old@mail.com new@mail.com pass123</span> — replace with optional password</div>
-                  <div><span className="font-semibold text-indigo-600 dark:text-indigo-400">/search any@mail.com</span> — check buyer name & set number</div>
+                <div className="font-semibold text-slate-700 dark:text-slate-200">How to Use (No Commands Needed)</div>
+                <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div>• <b>Search:</b> Just paste <code className="font-mono text-indigo-600 dark:text-indigo-400">any@mail.com</code> → shows Buyer &amp; Set + a 1-tap <b>🔄 Replace</b> button.</div>
+                  <div>• <b>1-Tap Replace:</b> Tap <b>📋 Hold / Wipe / Remove</b> (or the <b>🔄 Replace</b> button on any alert/search) → paste the new email.</div>
+                  <div>• <b>Quick Paste Replace:</b> Paste <code className="font-mono text-indigo-600 dark:text-indigo-400">old@mail.com new@mail.com</code> (or <code className="font-mono text-indigo-600 dark:text-indigo-400">old@mail.com new@mail.com pass123</code>) directly.</div>
                 </div>
                 <p className="pt-1 text-[11px] text-slate-500">
                   Buyers can link their Telegram under <b>Notifications → Connect Telegram</b> to receive instant replacement alerts on Telegram as well as on the website.

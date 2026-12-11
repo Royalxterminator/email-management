@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { api, resetDb, mkUser, mkBuyer, loginAs, mkService, mkInventory, key } from './helpers.js';
 import { prisma } from '../src/lib/prisma.js';
-import { handleTelegramMessage, setTelegramTransport, REP_FORMAT_HELP } from '../src/services/telegramService.js';
+import { handleTelegramMessage, handleTelegramCallback, setTelegramTransport, clearTelegramSessions, BTN_ISSUES, REP_FORMAT_HELP } from '../src/services/telegramService.js';
 
 let admin, b1, b2, buyer1, buyer2, svc, inv1, inv2, inv3;
 const P = '/api/v1';
@@ -384,25 +384,28 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       expect(bulk.status).toBe(201);
       const createdSet = await prisma.inventory.findFirst({ where: { serviceId: tgSvc.id } });
 
-      // /search returns buyer name, buyer code, and set code (never password)
-      const searchFmt = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/search' });
-      expect(searchFmt).toContain('/search email@domain.com');
-
-      const searchHit = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/search tg-old1@blowfan.com' });
+      // Direct paste of 1 email (NO /search command!) returns buyer name, set code, AND inline Replace button
+      sentMessages.length = 0;
+      const searchHit = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: 'tg-old1@blowfan.com' });
       expect(searchHit).toContain('buyer1 (BUY001)');
       expect(searchHit).toContain(createdSet.inventoryCode);
       expect(searchHit).not.toContain('init-pw-1');
 
-      // /rep with no args returns format help
-      const repFmt = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/rep' });
-      expect(repFmt).toBe(REP_FORMAT_HELP);
+      // Tapping [🔄 Replace] button (callback_query) prompts for new email, then sending "new@mail.com pass" completes replacement!
+      const item1Row = await prisma.setItem.findFirst({ where: { inventoryId: createdSet.id, email: 'tg-old1@blowfan.com' } });
+      const promptReply = await handleTelegramCallback({
+        id: 'cb-1',
+        from: { id: 7001 },
+        message: { chat: { id: 7001 } },
+        data: `rep:${item1Row.id}`,
+      });
+      expect(promptReply).toContain('Replacing: tg-old1@blowfan.com');
 
-      // /rep with optional password updates web DB AND notifies Buyer 1 on Telegram + Website
       sentMessages.length = 0;
       const repOk = await handleTelegramMessage({
         chat: { id: 7001 },
         from: { id: 7001 },
-        text: '/rep tg-old1@blowfan.com tg-new1@blowfan.com MyOptPass99',
+        text: 'tg-new1@blowfan.com MyOptPass99',
       });
       expect(repOk).toContain('Email Replaced');
       expect(repOk).toContain('buyer1 (BUY001)');
@@ -416,21 +419,33 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       expect(buyerDm.text).toContain('New email: tg-new1@blowfan.com');
       expect(buyerDm.text).toContain('Password: MyOptPass99');
 
-      // Buyer also sees it on Website (My Sets + Notifications)
+      // Direct paste of 2 emails (NO /rep command!) replaces immediately too
+      const directPairReply = await handleTelegramMessage({
+        chat: { id: 7001 },
+        from: { id: 7001 },
+        text: 'tg-new1@blowfan.com tg-fast1@blowfan.com',
+      });
+      expect(directPairReply).toContain('Email Replaced');
+      expect(directPairReply).toContain('New email: tg-fast1@blowfan.com');
+
+      // Tapping "📋 Hold / Wipe / Remove" bottom button lists reported emails
       const buyerSets = (await api().get(`${P}/me/sets`).set(b1.auth)).body.items;
       const webSet = buyerSets.find((x) => x.inventoryCode === createdSet.inventoryCode && x.service === tgSvc.name);
-      expect(webSet.emails).toContain('tg-new1@blowfan.com');
-      expect(webSet.emails).not.toContain('tg-old1@blowfan.com');
-      expect(webSet.items.find((i) => i.email === 'tg-new1@blowfan.com').recentlyReplaced).toBe(true);
+      expect(webSet.emails).toContain('tg-fast1@blowfan.com');
+      expect(webSet.items.find((i) => i.email === 'tg-fast1@blowfan.com').recentlyReplaced).toBe(true);
 
       const buyerNotifs = (await api().get(`${P}/me/notifications`).set(b1.auth)).body.items;
-      expect(buyerNotifs[0].body).toContain('Old email: tg-old1@blowfan.com');
-      expect(buyerNotifs[0].body).toContain('New email: tg-new1@blowfan.com');
-      expect(buyerNotifs[0].body).toContain('Password: MyOptPass99');
+      expect(buyerNotifs.some((n) => n.body.includes('Password: MyOptPass99'))).toBe(true);
+
+      // Buyer marks tg-old2 HOLD -> Admin gets Telegram alert AND "📋 Hold / Wipe / Remove" button lists it
+      const item2 = webSet.items.find((i) => i.email === 'tg-old2@blowfan.com');
+      await api().post(`${P}/me/sets/${webSet.assignmentId}/items/${item2.id}/action`).set(b1.auth).send({ action: 'HOLD' });
+      const issuesListReply = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: BTN_ISSUES });
+      expect(issuesListReply).toContain('tg-old2@blowfan.com');
+      expect(issuesListReply).toContain('[HOLD]');
 
       // Website replace WITHOUT password notifies Buyer on Telegram + Website without Password line
       sentMessages.length = 0;
-      const item2 = webSet.items.find((i) => i.email === 'tg-old2@blowfan.com');
       const webRep = await api()
         .post(`${P}/inventory/${createdSet.id}/items/${item2.id}/replace`)
         .set(admin.auth)
@@ -442,7 +457,11 @@ describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
       expect(buyerDm2.text).toContain('Old email: tg-old2@blowfan.com');
       expect(buyerDm2.text).toContain('New email: tg-new2@blowfan.com');
       expect(buyerDm2.text).not.toContain('Password:');
+
+      // Legacy /rep still works if typed
+      expect(await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/rep' })).toBe(REP_FORMAT_HELP);
     } finally {
+      clearTelegramSessions();
       setTelegramTransport(null);
     }
   });
