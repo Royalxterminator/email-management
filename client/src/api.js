@@ -41,4 +41,19 @@ export const fdate = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 
 export const fdt = (v) => (v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—');
 export const uuid = () => crypto.randomUUID();
 
+export async function downloadBuyerTxt(buyer) {
+  const res = await api.get(`/buyers/${buyer.id}/export.txt`, { responseType: 'blob' });
+  const dispo = res.headers['content-disposition'] || '';
+  const match = dispo.match(/filename="([^"]+)"/);
+  const filename = match?.[1] || `${buyer.name || buyer.buyerCode}.txt`;
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export default api;

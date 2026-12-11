@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { KeyRound, Plus, Trash2 } from 'lucide-react';
-import api, { errMsg, fdate } from '../api';
+import { Download, KeyRound, Plus, Trash2 } from 'lucide-react';
+import api, { downloadBuyerTxt, errMsg, fdate } from '../api';
 import { useApp } from '../context';
 import { Badge, Empty, ErrorBox, Field, Modal, Pager, Spinner, useFetch } from '../components/ui';
 
@@ -70,7 +70,7 @@ export default function AdminBuyers() {
         {loading ? <Spinner /> : error ? <div className="p-4"><ErrorBox message={error} onRetry={reload} /></div> : data.items.length === 0 ? <Empty title="No buyers found" hint="Create the first buyer account." /> : (
           <>
             <table className="w-full">
-              <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">ID</th><th className="th">Name</th><th className="th">Username</th><th className="th">Active sets</th><th className="th">Status</th><th className="th">Created</th></tr></thead>
+              <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">ID</th><th className="th">Name</th><th className="th">Username</th><th className="th">Active sets</th><th className="th">Status</th><th className="th">Created</th><th className="th" /></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {data.items.map((b) => (
                   <tr
@@ -79,7 +79,17 @@ export default function AdminBuyers() {
                     className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
                     title="Right-click for options"
                   ><td className="td font-mono">{b.buyerCode}</td><td className="td font-medium">{b.name}</td><td className="td">{b.username}</td><td className="td">{b.activeSets}</td>
-                    <td className="td"><Badge value={b.isActive ? 'ACTIVE' : 'REJECTED'} /></td><td className="td">{fdate(b.createdAt)}</td></tr>
+                    <td className="td"><Badge value={b.isActive ? 'ACTIVE' : 'REJECTED'} /></td><td className="td">{fdate(b.createdAt)}</td>
+                    <td className="td text-right">
+                      <button
+                        className="btn-ghost !px-2 !py-1 text-xs"
+                        onClick={() => downloadBuyerTxt(b).catch((e) => toast(errMsg(e), 'error'))}
+                        title="Download full buyer backup (.txt)"
+                      >
+                        <Download className="h-3.5 w-3.5" />.txt
+                      </button>
+                    </td>
+                  </tr>
                 ))}
               </tbody>
             </table>
@@ -93,6 +103,13 @@ export default function AdminBuyers() {
           className="fixed z-50 min-w-[180px] rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            onClick={() => { const b = ctxMenu.buyer; setCtxMenu(null); downloadBuyerTxt(b).catch((e) => toast(errMsg(e), 'error')); }}
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-500" />Download .txt
+          </button>
           <button
             type="button"
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"

@@ -25,6 +25,12 @@ export const buyerCtl = {
   get: async (req, res) => res.json(await buyers.getBuyer(req.params.id)),
   remove: async (req, res) => res.json(await buyers.deleteBuyer(req.user, req.params.id, ip(req))),
   resetPassword: async (req, res) => res.json(await buyers.resetBuyerPassword(req.user, req.params.id, req.body.password, ip(req))),
+  exportTxt: async (req, res) => {
+    const { filename, content } = await buyers.exportBuyerTxt(req.params.id);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(content);
+  },
 };
 
 export const inventoryCtl = {

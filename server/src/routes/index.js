@@ -27,6 +27,7 @@ a.post('/buyers', v({ body: S.createBuyerBody }), h(buyerCtl.create));
 a.get('/buyers/:id', v({ params: S.idParam }), h(buyerCtl.get));
 a.delete('/buyers/:id', v({ params: S.idParam }), h(buyerCtl.remove));
 a.post('/buyers/:id/reset-password', v({ params: S.idParam, body: S.resetBuyerPasswordBody }), h(buyerCtl.resetPassword));
+a.get('/buyers/:id/export.txt', v({ params: S.idParam }), h(buyerCtl.exportTxt));
 a.get('/inventory', v({ query: S.inventoryQuery }), h(inventoryCtl.list));
 a.post('/inventory', v({ body: S.createInventoryBody }), h(inventoryCtl.create));
 a.post('/inventory/bulk-assign', v({ body: S.bulkAssignBody }), h(inventoryCtl.bulkAssign));

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, ChevronRight, Copy, Eye, KeyRound, ListPlus, Pencil, Plus, Search, Settings2, Trash2, UserPlus, Users } from 'lucide-react';
-import api, { errMsg, fdate, fdt, inr as money } from '../api';
+import { ArrowLeft, Check, ChevronRight, Copy, Download, Eye, KeyRound, ListPlus, Pencil, Plus, Search, Settings2, Trash2, UserPlus, Users } from 'lucide-react';
+import api, { downloadBuyerTxt, errMsg, fdate, fdt, inr as money } from '../api';
 import { useApp } from '../context';
 import { Badge, Empty, ErrorBox, Field, Modal, Pager, Spinner, ThreeMonthStrip, useFetch } from '../components/ui';
 
@@ -71,6 +71,15 @@ export default function AdminInventory() {
         </div>
         <div className="flex flex-wrap gap-2">
           <input className="input !w-52" placeholder="Search set no., email, buyer" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+          {selectedBuyer && (
+            <button
+              className="btn-ghost"
+              onClick={() => downloadBuyerTxt(selectedBuyer).catch((e) => toast(errMsg(e), 'error'))}
+              title="Download full buyer data as .txt"
+            >
+              <Download className="h-4 w-4" />Download .txt
+            </button>
+          )}
           <button className="btn-ghost" onClick={() => setModal({ type: 'services' })}><Settings2 className="h-4 w-4" />Services</button>
           <button className="btn-ghost" onClick={() => setModal({ type: 'addBuyer' })}><UserPlus className="h-4 w-4" />Add buyer</button>
           <button className="btn-ghost" onClick={() => setModal({ type: 'bulk' })}><ListPlus className="h-4 w-4" />Add list to buyer</button>
@@ -189,6 +198,13 @@ export default function AdminInventory() {
           className="fixed z-50 min-w-[180px] rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            onClick={() => { const b = ctxMenu.buyer; setCtxMenu(null); downloadBuyerTxt(b).catch((e) => toast(errMsg(e), 'error')); }}
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-500" />Download .txt
+          </button>
           <button
             type="button"
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
