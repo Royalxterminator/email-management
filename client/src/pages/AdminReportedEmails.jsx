@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Calendar, ChevronDown, ChevronRight, RefreshCw, RotateCcw, Trash2, Users } from 'lucide-react';
+import { Calendar, Check, ChevronDown, ChevronRight, Copy, RefreshCw, RotateCcw, Trash2, Users } from 'lucide-react';
 import api, { errMsg, fdt } from '../api';
 import { useApp } from '../context';
 import { Empty, ErrorBox, Field, Modal, Spinner, useFetch } from '../components/ui';
@@ -26,10 +26,11 @@ function groupByDateBuyerSet(list) {
   for (const item of list) {
     const dm = dateMeta(item.reportedAt);
     if (!dateMap.has(dm.key)) {
-      dateMap.set(dm.key, { key: dm.key, label: dm.label, total: 0, buyers: new Map() });
+      dateMap.set(dm.key, { key: dm.key, label: dm.label, total: 0, emails: [], buyers: new Map() });
     }
     const dayGroup = dateMap.get(dm.key);
     dayGroup.total += 1;
+    dayGroup.emails.push(item.email);
 
     const bKey = item.buyer ? item.buyer.id : 'admin';
     if (!dayGroup.buyers.has(bKey)) {
@@ -66,7 +67,16 @@ export default function AdminReportedEmails() {
   const [replacing, setReplacing] = useState(null); // item being replaced
   const [replaceInput, setReplaceInput] = useState('');
   const [replacePass, setReplacePass] = useState('');
+  const [copiedKey, setCopiedKey] = useState(null);
   const { data, loading, error, reload } = useFetch('/inventory/reported-emails', { q: q || undefined });
+
+  const copyEmails = (emails, key, label) => {
+    if (!emails?.length) return;
+    navigator.clipboard?.writeText(emails.join('\n'));
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
+    toast(`Copied ${emails.length} email${emails.length === 1 ? '' : 's'}${label ? ` (${label})` : ''}`);
+  };
 
   useEffect(() => {
     const expand = searchParams.get('expand'); // format: "<colKey>:<inventoryId>"
@@ -112,11 +122,10 @@ export default function AdminReportedEmails() {
   };
 
   const permanentDelete = async (item) => {
-    if (!window.confirm(`Permanently delete ${item.email} from ${item.inventoryCode}? This cannot be undone.`)) return;
     setBusyId(item.id);
     try {
       await api.delete(`/inventory/${item.inventoryId}/items/${item.id}`);
-      toast(`Permanently deleted ${item.email}`);
+      toast(`Deleted ${item.email}`);
       reload();
     } catch (e) {
       toast(errMsg(e), 'error');
@@ -183,14 +192,28 @@ export default function AdminReportedEmails() {
                   ) : days.map((day) => (
                     <div key={day.key} className="space-y-3 p-3.5">
                       {/* Date breaker */}
-                      <div className="flex items-center justify-between rounded-md bg-slate-100 px-2.5 py-1.5 text-xs dark:bg-slate-800/80">
-                        <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
-                          <Calendar className="h-3.5 w-3.5 text-indigo-500" />
-                          {day.label}
-                        </span>
-                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          {day.buyers.length} buyer{day.buyers.length === 1 ? '' : 's'} · {day.total} email{day.total === 1 ? '' : 's'}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-100 px-2.5 py-1.5 text-xs dark:bg-slate-800/80">
+                        <div className="flex items-center gap-2">
+                          <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
+                            <Calendar className="h-3.5 w-3.5 text-indigo-500" />
+                            {day.label}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            · {day.buyers.length} buyer{day.buyers.length === 1 ? '' : 's'} · {day.total} email{day.total === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => copyEmails(day.emails, `${col.key}:${day.key}`, `${col.title} · ${day.label}`)}
+                          className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 shadow-2xs transition hover:bg-indigo-50 hover:text-indigo-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-300"
+                          title={`Copy all ${day.total} ${col.title.toLowerCase()} email(s) from ${day.label}`}
+                        >
+                          {copiedKey === `${col.key}:${day.key}` ? (
+                            <><Check className="h-3 w-3 text-emerald-500" />Copied</>
+                          ) : (
+                            <><Copy className="h-3 w-3" />Copy emails</>
+                          )}
+                        </button>
                       </div>
 
                       <div className="space-y-3 pl-1">
