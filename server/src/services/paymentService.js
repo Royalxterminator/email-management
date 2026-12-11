@@ -259,7 +259,14 @@ export async function buyerSets(buyerId) {
       },
       allocations: {
         where: { state: { in: ['ACTIVE', 'FINAL'] } },
-        include: { payment: { select: { id: true, paymentCode: true, status: true, paymentDate: true, verifiedAt: true, amount: true } } },
+        include: {
+          payment: {
+            select: {
+              id: true, paymentCode: true, status: true, paymentDate: true, verifiedAt: true, amount: true,
+              periods: { select: { assignmentId: true, periodStart: true, periodEnd: true } },
+            },
+          },
+        },
       },
     },
   });

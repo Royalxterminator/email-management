@@ -89,6 +89,11 @@ export const monthStatusParam = z.object({
 });
 export const monthStatusBody = z.object({
   status: z.enum(['PAID', 'PENDING', 'UNPAID']),
+  fromDate: dateStr.optional(),
+  toDate: dateStr.optional(),
+}).refine((d) => !d.fromDate || !d.toDate || d.toDate >= d.fromDate, {
+  message: 'End date must be on or after start date',
+  path: ['toDate'],
 });
 export const buyerMoveBody = z.object({
   action: z.enum(['HOLD', 'WIPED', 'ISSUE']),

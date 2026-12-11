@@ -77,14 +77,39 @@ export function Pager({ page, limit, total, onPage }) {
 
 /** Generic data-loading hook state UI */
 import { useCallback, useEffect, useState } from 'react';
-import api, { errMsg, inr } from '../api';
+import api, { errMsg, fdate, inr } from '../api';
+
+function addDaysStr(dateStr, days) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 export function ThreeMonthStrip({ months, editable = false, busyMonth = null, onChangeMonth }) {
   const [openMonth, setOpenMonth] = useState(null);
+  const [paidPrompt, setPaidPrompt] = useState(null); // { m, fromDate, toDate }
   if (!months?.length) return null;
+
   const pick = async (m, target) => {
     setOpenMonth(null);
+    if (target === 'PAID') {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      const fromDate = today.slice(0, 7) === m.month ? today : `${m.month}-01`;
+      setPaidPrompt({ m, fromDate, toDate: addDaysStr(fromDate, 30) });
+      return;
+    }
+    setPaidPrompt(null);
     await onChangeMonth?.(m, target);
   };
+
+  const confirmPaid = async (e) => {
+    e.preventDefault();
+    if (!paidPrompt) return;
+    const { m, fromDate, toDate } = paidPrompt;
+    setPaidPrompt(null);
+    await onChangeMonth?.(m, 'PAID', { fromDate, toDate });
+  };
+
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
@@ -119,6 +144,11 @@ export function ThreeMonthStrip({ months, editable = false, busyMonth = null, on
               {m.amount != null && (
                 <div className="mt-0.5 text-[11px] opacity-80">
                   {inr(m.amount)}{m.paymentCode ? ` · ${m.paymentCode}` : ''}
+                </div>
+              )}
+              {isPaid && m.periodStart && m.periodEnd && (
+                <div className="mt-0.5 text-[10px] opacity-75">
+                  {fdate(m.periodStart)} – {fdate(m.periodEnd)}
                 </div>
               )}
               {isOpen && (
@@ -156,6 +186,44 @@ export function ThreeMonthStrip({ months, editable = false, busyMonth = null, on
           );
         })}
       </div>
+
+      {paidPrompt && (
+        <form onSubmit={confirmPaid} className="mt-2 space-y-2 rounded-lg border border-emerald-300 bg-emerald-50/70 p-3 dark:border-emerald-500/40 dark:bg-emerald-950/30">
+          <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+            Mark {paidPrompt.m.label} as Paid — select period dates
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label">From date</label>
+              <input
+                type="date"
+                className="input !py-1.5 text-xs"
+                required
+                value={paidPrompt.fromDate}
+                onChange={(e) => {
+                  const fd = e.target.value;
+                  setPaidPrompt((p) => ({ ...p, fromDate: fd, toDate: fd ? addDaysStr(fd, 30) : p.toDate }));
+                }}
+              />
+            </div>
+            <div>
+              <label className="label">To date</label>
+              <input
+                type="date"
+                className="input !py-1.5 text-xs"
+                required
+                min={paidPrompt.fromDate}
+                value={paidPrompt.toDate}
+                onChange={(e) => setPaidPrompt((p) => ({ ...p, toDate: e.target.value }))}
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setPaidPrompt(null)}>Cancel</button>
+            <button className="btn-primary !py-1 text-xs" disabled={busyMonth === paidPrompt.m.month}>Confirm Paid</button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

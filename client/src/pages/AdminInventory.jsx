@@ -409,10 +409,13 @@ function SetDetail({ id, onClose, onChanged, onAssign }) {
     } catch (er) { toast(apiErr(er), 'error'); } finally { setBusy(false); }
   };
 
-  const changeMonthStatus = async (m, targetStatus) => {
+  const changeMonthStatus = async (m, targetStatus, dates) => {
     setBusyMonth(m.month);
     try {
-      await api.post(`/inventory/${id}/months/${m.month}/status`, { status: targetStatus });
+      await api.post(`/inventory/${id}/months/${m.month}/status`, {
+        status: targetStatus,
+        ...(dates?.fromDate ? { fromDate: dates.fromDate, toDate: dates.toDate } : {}),
+      });
       toast(`${m.label} updated to ${targetStatus}`);
       reload(); onChanged();
     } catch (er) {

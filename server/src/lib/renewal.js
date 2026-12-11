@@ -63,6 +63,7 @@ export function computeLastThreeMonths({ today, purchaseDate, allocations = [] }
 
     const verified = matching.find((al) => al.payment.status === 'VERIFIED');
     if (verified) {
+      const period = verified.payment.periods?.find((p) => p.assignmentId === verified.assignmentId) || verified.payment.periods?.[0];
       return {
         month: key,
         label,
@@ -73,6 +74,8 @@ export function computeLastThreeMonths({ today, purchaseDate, allocations = [] }
         paymentCode: verified.payment.paymentCode,
         paymentDate: verified.payment.paymentDate,
         verifiedAt: verified.payment.verifiedAt,
+        periodStart: period?.periodStart ?? null,
+        periodEnd: period?.periodEnd ?? null,
         billingDays: verified.billingDays ?? null,
       };
     }

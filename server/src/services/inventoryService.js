@@ -198,7 +198,14 @@ export async function getInventory(id) {
   if (!inv) throw notFound('Set not found');
   const allocations = await prisma.paymentAllocation.findMany({
     where: { assignment: { inventoryId: id }, state: { in: ['ACTIVE', 'FINAL'] } },
-    include: { payment: { select: { id: true, paymentCode: true, status: true, paymentDate: true, verifiedAt: true, amount: true } } },
+    include: {
+      payment: {
+        select: {
+          id: true, paymentCode: true, status: true, paymentDate: true, verifiedAt: true, amount: true,
+          periods: { select: { assignmentId: true, periodStart: true, periodEnd: true } },
+        },
+      },
+    },
   });
   const lastThreeMonths = computeLastThreeMonths({ today: todayIST(), purchaseDate: inv.purchaseDate, allocations });
   const { movements, ...rest } = inv;
@@ -771,7 +778,7 @@ export async function buyerAddSetEmails(actor, buyerId, assignmentId, emails, ip
  * - PENDING: reverts a verified payment in that month back to SUBMITTED (pending verification)
  * - UNPAID: rejects/cancels any verified or submitted payment in that month
  */
-export async function setMonthPaymentStatus(actor, inventoryId, month, status, ip) {
+export async function setMonthPaymentStatus(actor, inventoryId, month, { status, fromDate, toDate }, ip) {
   const inv = await prisma.inventory.findFirst({ where: { id: inventoryId, deletedAt: null } });
   if (!inv) throw notFound('Set not found');
 
@@ -787,6 +794,20 @@ export async function setMonthPaymentStatus(actor, inventoryId, month, status, i
     if (verified) return getInventory(inventoryId);
     if (submitted) {
       await verifyPayment(actor, submitted.payment.id, ip);
+      if (fromDate && toDate) {
+        const pStart = toDateOnly(fromDate);
+        const pEnd = toDateOnly(toDate);
+        await prisma.$transaction(async (tx) => {
+          await tx.subscriptionPeriod.updateMany({
+            where: { assignmentId: submitted.assignmentId, paymentId: submitted.payment.id },
+            data: { periodStart: pStart, periodEnd: pEnd },
+          });
+          await tx.buyerAssignment.update({
+            where: { id: submitted.assignmentId },
+            data: { paidThrough: pEnd, renewalDate: pEnd },
+          });
+        });
+      }
       return getInventory(inventoryId);
     }
     // No payment for this month yet -> record a manual verified payment on the active assignment
@@ -795,35 +816,43 @@ export async function setMonthPaymentStatus(actor, inventoryId, month, status, i
       if (!a) throw conflict('Assign this set to a buyer before marking a month paid');
       const activeCount = await tx.setItem.count({ where: { inventoryId, status: 'ACTIVE' } });
       const monthTotal = new Decimal(a.price).mul(Math.max(1, activeCount));
-      const pDate = `${month}-01`;
-      const verifiedAt = new Date(`${pDate}T06:30:00.000Z`);
+      const pStartStr = fromDate || `${month}-01`;
+      const pEndStr = toDate || addDays(pStartStr, a.billingDays);
+      const daysDiff = Math.max(1, Math.round((toDateOnly(pEndStr) - toDateOnly(pStartStr)) / 86400000));
+      const verifiedAt = new Date(`${pStartStr}T06:30:00.000Z`);
       const paymentCode = await nextCode(tx, 'payment', 'PAY-', 6, () => tx.payment.count());
       const payment = await tx.payment.create({
         data: {
           paymentCode,
           buyerId: a.buyerId,
           amount: monthTotal,
-          paymentDate: toDateOnly(pDate),
+          paymentDate: toDateOnly(`${month}-01`),
           method: 'MANUAL_ENTRY',
-          txnRef: 'Admin marked paid',
+          txnRef: `Admin marked paid (${pStartStr} to ${pEndStr})`,
           status: 'VERIFIED',
           idempotencyKey: `admin-month-${inventoryId}-${month}-${Date.now()}`,
           verifiedById: actor.id,
           verifiedAt,
-          allocations: { create: [{ assignmentId: a.id, amount: monthTotal, billingDays: a.billingDays, state: 'FINAL' }] },
+          allocations: { create: [{ assignmentId: a.id, amount: monthTotal, billingDays: daysDiff, state: 'FINAL' }] },
         },
       });
-      const periodEnd = toDateOnly(addDays(pDate, a.billingDays));
+      const periodStart = toDateOnly(pStartStr);
+      const periodEnd = toDateOnly(pEndStr);
       await tx.subscriptionPeriod.create({
-        data: { assignmentId: a.id, paymentId: payment.id, periodStart: toDateOnly(pDate), periodEnd },
+        data: { assignmentId: a.id, paymentId: payment.id, periodStart, periodEnd },
       });
       const updates = {};
-      if (!a.paidThrough || periodEnd > a.paidThrough) updates.paidThrough = periodEnd;
+      if (!a.paidThrough || periodEnd > a.paidThrough) {
+        updates.paidThrough = periodEnd;
+        updates.renewalDate = periodEnd;
+      }
       if (!a.lastPaymentDate || verifiedAt > a.lastPaymentDate) updates.lastPaymentDate = verifiedAt;
       if (Object.keys(updates).length) {
         await tx.buyerAssignment.update({ where: { id: a.id }, data: updates });
       }
-      await audit(actor.id, 'MONTH_MARKED_PAID', 'Inventory', inventoryId, { inventoryCode: inv.inventoryCode, month, paymentCode }, ip, tx);
+      await audit(actor.id, 'MONTH_MARKED_PAID', 'Inventory', inventoryId, {
+        inventoryCode: inv.inventoryCode, month, fromDate: pStartStr, toDate: pEndStr, paymentCode,
+      }, ip, tx);
     });
     return getInventory(inventoryId);
   }

@@ -45,7 +45,7 @@ export const inventoryCtl = {
   replaceEmail: async (req, res) => res.json(await inv.replaceSetEmail(req.user, req.params.id, req.params.itemId, req.body, ip(req))),
   updatePrice: async (req, res) => res.json(await inv.updateSetPrice(req.user, req.params.id, req.body.price, ip(req))),
   addEmails: async (req, res) => res.status(201).json(await inv.addSetEmails(req.user, req.params.id, req.body.emails, ip(req))),
-  setMonthStatus: async (req, res) => res.json(await inv.setMonthPaymentStatus(req.user, req.params.id, req.params.month, req.body.status, ip(req))),
+  setMonthStatus: async (req, res) => res.json(await inv.setMonthPaymentStatus(req.user, req.params.id, req.params.month, req.body, ip(req))),
   reportedEmails: async (req, res) => res.json(await inv.listReportedEmails({ q: req.query.q })),
 };
 
