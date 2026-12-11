@@ -45,7 +45,8 @@ const present = ({ assignments, items, ...i }) => {
   const itemCounts = { active: 0, hold: 0, wiped: 0, issue: 0, removed: 0 };
   const mappedItems = items.map((x) => {
     const k = (x.status || 'ACTIVE').toLowerCase();
-    if (k in itemCounts) itemCounts[k] += 1;
+    const isRecentStatus = k === 'active' || Boolean(x.statusUpdatedAt && now - new Date(x.statusUpdatedAt).getTime() < H24);
+    if (k in itemCounts && isRecentStatus) itemCounts[k] += 1;
     const recentlyReplaced = Boolean(x.replacedAt && now - new Date(x.replacedAt).getTime() < H24);
     return {
       id: x.id, email: x.email, status: x.status, statusReason: x.statusReason, statusUpdatedAt: x.statusUpdatedAt,
