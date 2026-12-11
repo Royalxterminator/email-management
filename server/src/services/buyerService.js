@@ -41,11 +41,33 @@ export async function listBuyers({ q, skip, take }) {
   const [rows, total] = await Promise.all([
     prisma.buyerProfile.findMany({
       where, skip, take, orderBy: { buyerCode: 'asc' },
-      include: { user: true, _count: { select: { assignments: { where: { endedAt: null } } } } },
+      include: {
+        user: true,
+        assignments: {
+          where: { endedAt: null, inventory: { deletedAt: null } },
+          select: {
+            inventory: {
+              select: {
+                _count: { select: { items: { where: { status: 'ACTIVE' } } } },
+              },
+            },
+          },
+        },
+      },
     }),
     prisma.buyerProfile.count({ where }),
   ]);
-  return { total, items: rows.map((b) => ({ ...shape({ ...b.user, buyerProfile: b }), activeSets: b._count.assignments })) };
+  return {
+    total,
+    items: rows.map((b) => {
+      const totalEmails = b.assignments.reduce((sum, a) => sum + (a.inventory?._count?.items ?? 0), 0);
+      return {
+        ...shape({ ...b.user, buyerProfile: b }),
+        activeSets: b.assignments.length,
+        totalEmails,
+      };
+    }),
+  };
 }
 
 export async function getBuyer(id) {

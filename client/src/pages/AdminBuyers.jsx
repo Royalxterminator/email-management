@@ -70,7 +70,7 @@ export default function AdminBuyers() {
         {loading ? <Spinner /> : error ? <div className="p-4"><ErrorBox message={error} onRetry={reload} /></div> : data.items.length === 0 ? <Empty title="No buyers found" hint="Create the first buyer account." /> : (
           <>
             <table className="w-full">
-              <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">ID</th><th className="th">Name</th><th className="th">Username</th><th className="th">Active sets</th><th className="th">Status</th><th className="th">Created</th><th className="th" /></tr></thead>
+              <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">ID</th><th className="th">Name</th><th className="th">Username</th><th className="th">Active sets</th><th className="th">Total emails</th><th className="th">Status</th><th className="th">Created</th><th className="th" /></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {data.items.map((b) => (
                   <tr
@@ -78,7 +78,7 @@ export default function AdminBuyers() {
                     onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, buyer: b }); }}
                     className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
                     title="Right-click for options"
-                  ><td className="td font-mono">{b.buyerCode}</td><td className="td font-medium">{b.name}</td><td className="td">{b.username}</td><td className="td">{b.activeSets}</td>
+                  ><td className="td font-mono">{b.buyerCode}</td><td className="td font-medium">{b.name}</td><td className="td">{b.username}</td><td className="td">{b.activeSets}</td><td className="td font-medium">{b.totalEmails ?? 0}</td>
                     <td className="td"><Badge value={b.isActive ? 'ACTIVE' : 'REJECTED'} /></td><td className="td">{fdate(b.createdAt)}</td>
                     <td className="td text-right">
                       <button

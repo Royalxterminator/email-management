@@ -55,6 +55,9 @@ export default function AdminInventory() {
   });
 
   const refreshAll = () => { reload(); buyers.reload(); };
+  const activeBuyerMeta = selectedBuyer
+    ? buyers.data?.items?.find((x) => x.id === selectedBuyer.id) ?? selectedBuyer
+    : null;
 
   return (
     <div className="space-y-4">
@@ -68,6 +71,11 @@ export default function AdminInventory() {
           <h1 className="text-xl font-semibold">
             {selectedBuyer ? (selectedBuyer.buyerCode ? `${selectedBuyer.name} (${selectedBuyer.buyerCode})` : selectedBuyer.name) : 'Sets'}
           </h1>
+          {activeBuyerMeta && activeBuyerMeta.totalEmails !== undefined && (
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+              {activeBuyerMeta.totalEmails} total email{activeBuyerMeta.totalEmails === 1 ? '' : 's'}
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <input className="input !w-52" placeholder="Search set no., email, buyer" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
@@ -120,8 +128,13 @@ export default function AdminInventory() {
                       <span className="truncate font-semibold">{b.name}</span>
                     </div>
                     <div className="mt-1 font-mono text-xs text-slate-500">{b.buyerCode} · @{b.username}</div>
-                    <div className="mt-2 inline-block rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                      {b.activeSets} set{b.activeSets === 1 ? '' : 's'}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                        {b.activeSets} set{b.activeSets === 1 ? '' : 's'}
+                      </span>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                        {b.totalEmails ?? 0} email{(b.totalEmails ?? 0) === 1 ? '' : 's'}
+                      </span>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
