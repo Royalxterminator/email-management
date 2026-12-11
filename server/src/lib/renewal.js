@@ -37,13 +37,28 @@ export function computeAdvance(a, assignedDateStr, overrideDays) {
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /**
- * Computes payment status for the last `count` calendar months (IST, default 12) ending with today's month.
- * Each entry: { month: 'YYYY-MM', label: 'Oct 2026', status: 'PAID' | 'PENDING' | 'NONE', pendingVerification?: boolean, amount?, paymentCode?, paymentDate?, verifiedAt?, periodStart?, periodEnd? }
+ * Computes monthly payment status from the earliest relevant month (at least `minCount` months,
+ * or earlier if the set's purchaseDate or any paymentDate is older, up to 60 months) through today's month.
  */
 export function computeLastThreeMonths({ today, purchaseDate, allocations = [], count = 12 }) {
   const [y0, m0] = today.split('-').map(Number); // 1-based month
+  const startCandidates = [];
+  if (purchaseDate) startCandidates.push(fromDateOnly(purchaseDate).slice(0, 7));
+  for (const al of allocations) {
+    const pm = al.payment?.paymentDate ? fromDateOnly(al.payment.paymentDate).slice(0, 7) : null;
+    if (pm) startCandidates.push(pm);
+  }
+
+  let totalMonths = count;
+  if (startCandidates.length) {
+    const earliest = startCandidates.sort()[0];
+    const [ey, em] = earliest.split('-').map(Number);
+    const span = (y0 - ey) * 12 + (m0 - em) + 1;
+    if (span > totalMonths) totalMonths = Math.min(60, span);
+  }
+
   const months = [];
-  for (let offset = count - 1; offset >= 0; offset -= 1) {
+  for (let offset = totalMonths - 1; offset >= 0; offset -= 1) {
     const d = new Date(Date.UTC(y0, m0 - 1 - offset, 1));
     const y = d.getUTCFullYear();
     const m = d.getUTCMonth() + 1;

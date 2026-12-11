@@ -90,6 +90,7 @@ export function ThreeMonthStrip({ months, editable = false, busyMonth = null, on
   const [paidPrompt, setPaidPrompt] = useState(null); // { m, fromDate, toDate }
   const [pageOffset, setPageOffset] = useState(0); // 0 = latest 3 months, 1 = 3 months before that, etc.
   const [showAll, setShowAll] = useState(false);
+  const [customMonth, setCustomMonth] = useState('');
   if (!months?.length) return null;
 
   const total = months.length;
@@ -110,11 +111,21 @@ export function ThreeMonthStrip({ months, editable = false, busyMonth = null, on
     await onChangeMonth?.(m, target);
   };
 
+  const openCustomMonth = (ym) => {
+    setCustomMonth(ym);
+    if (!/^\d{4}-\d{2}$/.test(ym)) return;
+    const existing = months.find((x) => x.month === ym);
+    const label = existing?.label || new Date(`${ym}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    const fromDate = `${ym}-01`;
+    setPaidPrompt({ m: { month: ym, label }, fromDate, toDate: addDaysStr(fromDate, 30) });
+  };
+
   const confirmPaid = async (e) => {
     e.preventDefault();
     if (!paidPrompt) return;
     const { m, fromDate, toDate } = paidPrompt;
     setPaidPrompt(null);
+    setCustomMonth('');
     await onChangeMonth?.(m, 'PAID', { fromDate, toDate });
   };
 
@@ -122,9 +133,18 @@ export function ThreeMonthStrip({ months, editable = false, busyMonth = null, on
     <div>
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Monthly payment status {showAll ? `(last ${total} months)` : ''}
+          Monthly payment status {showAll ? `(${total} months)` : ''}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {editable && (
+            <input
+              type="month"
+              className="input !w-auto !px-2 !py-0.5 text-[11px]"
+              title="Mark any month (even older than 12 months) as paid"
+              value={customMonth}
+              onChange={(e) => openCustomMonth(e.target.value)}
+            />
+          )}
           {!showAll && total > 3 && (
             <>
               <button
