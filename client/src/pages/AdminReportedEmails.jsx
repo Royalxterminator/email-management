@@ -65,6 +65,7 @@ export default function AdminReportedEmails() {
   const [openSets, setOpenSets] = useState(() => new Set());
   const [replacing, setReplacing] = useState(null); // item being replaced
   const [replaceInput, setReplaceInput] = useState('');
+  const [replacePass, setReplacePass] = useState('');
   const { data, loading, error, reload } = useFetch('/inventory/reported-emails', { q: q || undefined });
 
   useEffect(() => {
@@ -129,7 +130,10 @@ export default function AdminReportedEmails() {
     const raw = replaceInput.trim();
     if (!raw || !replacing) return;
     const idx = raw.indexOf(',');
-    const body = idx === -1 ? { email: raw } : { email: raw.slice(0, idx).trim(), credential: raw.slice(idx + 1).trim() || undefined };
+    const parsedEmail = idx === -1 ? raw : raw.slice(0, idx).trim();
+    const inlinePass = idx === -1 ? '' : raw.slice(idx + 1).trim();
+    const credential = replacePass.trim() || inlinePass || undefined;
+    const body = { email: parsedEmail, credential };
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) {
       toast('Enter a valid email address', 'error');
       return;
@@ -138,7 +142,7 @@ export default function AdminReportedEmails() {
     try {
       await api.post(`/inventory/${replacing.inventoryId}/items/${replacing.id}/replace`, body);
       toast(`Replaced ${replacing.email} with ${body.email} in ${replacing.inventoryCode}`);
-      setReplacing(null); setReplaceInput('');
+      setReplacing(null); setReplaceInput(''); setReplacePass('');
       reload();
     } catch (er) {
       toast(errMsg(er), 'error');
@@ -274,12 +278,12 @@ export default function AdminReportedEmails() {
         </div>
       )}
       {replacing && (
-        <Modal title={`Replace email in ${replacing.inventoryCode}`} onClose={() => { setReplacing(null); setReplaceInput(''); }}>
+        <Modal title={`Replace email in ${replacing.inventoryCode}`} onClose={() => { setReplacing(null); setReplaceInput(''); setReplacePass(''); }}>
           <form onSubmit={submitReplace} className="space-y-3">
             <p className="text-xs text-slate-500">
-              Replacing <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">{replacing.email}</span> in <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{replacing.inventoryCode}</span>. The new email will be added back as active in this set.
+              Replacing <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">{replacing.email}</span> in <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{replacing.inventoryCode}</span>. The buyer will be notified with the old email, new email, and optional password.
             </p>
-            <Field label="New email (optional: new@mail.com,password)">
+            <Field label="New email">
               <input
                 className="input font-mono text-sm"
                 autoFocus
@@ -289,8 +293,16 @@ export default function AdminReportedEmails() {
                 onChange={(e) => setReplaceInput(e.target.value)}
               />
             </Field>
+            <Field label="Password (optional)">
+              <input
+                className="input font-mono text-sm"
+                placeholder="Leave blank if no password"
+                value={replacePass}
+                onChange={(e) => setReplacePass(e.target.value)}
+              />
+            </Field>
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn-ghost" onClick={() => { setReplacing(null); setReplaceInput(''); }}>Cancel</button>
+              <button type="button" className="btn-ghost" onClick={() => { setReplacing(null); setReplaceInput(''); setReplacePass(''); }}>Cancel</button>
               <button className="btn-primary" disabled={busyId === replacing.id || !replaceInput.trim()}>
                 {busyId === replacing.id ? 'Replacing…' : 'Replace email'}
               </button>

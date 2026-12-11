@@ -7,6 +7,7 @@ import { computeLastThreeMonths } from '../lib/renewal.js';
 import { AppError, conflict, notFound } from '../lib/errors.js';
 import { notifyAdmins, notifyUsers } from './notificationService.js';
 import { rejectPayment, unverifyPayment, verifyPayment } from './paymentService.js';
+import { sendTelegramToAdmins, sendTelegramToUser } from './telegramService.js';
 
 /**
  * Inventory row == a numbered SET (SET-001, SET-002, …) holding one or more emails (SetItem).
@@ -573,7 +574,9 @@ export async function changeSetItemStatus(actor, inventoryId, itemId, { status, 
 /** Admin replaces an email inside a set (from active list or from Hold) with a new email, setting it ACTIVE. */
 export async function replaceSetEmail(actor, inventoryId, itemId, { email, credential, reason }, ip) {
   const newEmail = email.trim();
-  return prisma.$transaction(async (tx) => {
+  const cleanCredential = credential && String(credential).trim() ? String(credential).trim() : null;
+
+  const outcome = await prisma.$transaction(async (tx) => {
     const locked = await tx.$queryRaw`SELECT id, status, "inventoryCode", "serviceId" FROM "Inventory" WHERE id = ${inventoryId} AND "deletedAt" IS NULL FOR UPDATE`;
     if (!locked.length) throw notFound('Set not found');
     const { status: setStatus, inventoryCode: code, serviceId } = locked[0];
@@ -591,8 +594,8 @@ export async function replaceSetEmail(actor, inventoryId, itemId, { email, crede
     });
     if (dup) throw conflict(`${newEmail} is already in ${dup.inventory.inventoryCode} for this service`);
 
-    const enc = credential
-      ? encryptSecret(credential)
+    const enc = cleanCredential
+      ? encryptSecret(cleanCredential)
       : { credentialEnc: null, credentialIv: null, credentialTag: null };
 
     await tx.setItem.update({
@@ -630,20 +633,40 @@ export async function replaceSetEmail(actor, inventoryId, itemId, { email, crede
     });
 
     await audit(actor.id, 'SET_EMAIL_REPLACED', 'Inventory', inventoryId, {
-      inventoryCode: code, oldEmail: item.email, newEmail, fromItemStatus: item.status, reason: reason || null,
+      inventoryCode: code, oldEmail: item.email, newEmail, passwordSet: Boolean(cleanCredential), fromItemStatus: item.status, reason: reason || null,
     }, ip, tx);
+
+    const result = present(await tx.inventory.findUnique({ where: { id: inventoryId }, select: safeSelect }));
+    const serviceLabel = result?.service?.name ? ` (${result.service.name})` : '';
+    const notifTitle = `Email replaced in ${code}${serviceLabel}`;
+    const detailLines = [
+      `Old email: ${item.email}`,
+      `New email: ${newEmail}`,
+      ...(cleanCredential ? [`Password: ${cleanCredential}`] : []),
+    ];
 
     if (active?.buyer?.userId) {
       await notifyUsers(
         [active.buyer.userId],
-        `Email replaced in ${code}`,
-        `${item.email} was replaced with ${newEmail} in ${code}`,
+        notifTitle,
+        detailLines.join('\n'),
         tx,
       );
     }
 
-    return present(await tx.inventory.findUnique({ where: { id: inventoryId }, select: safeSelect }));
+    return {
+      result,
+      buyerUserId: active?.buyer?.userId ?? null,
+      notifTitle,
+      telegramText: [`🔄 ${notifTitle}`, '', ...detailLines].join('\n'),
+    };
   });
+
+  if (outcome.buyerUserId) {
+    await sendTelegramToUser(outcome.buyerUserId, outcome.notifTitle, outcome.telegramText);
+  }
+
+  return outcome.result;
 }
 
 async function updateSetPriceTx(tx, { actor, inventoryId, newPrice, buyerIdScope = null, ip }) {
@@ -882,12 +905,34 @@ export async function setMonthPaymentStatus(actor, inventoryId, month, { status,
 export async function buyerActionSetItem(actor, buyerId, assignmentId, itemId, { action, reason }, ip) {
   const a = await prisma.buyerAssignment.findFirst({
     where: { id: assignmentId, buyerId, endedAt: null },
-    select: { inventoryId: true },
+    select: {
+      inventoryId: true,
+      buyer: { select: { buyerCode: true, user: { select: { name: true } } } },
+    },
   });
   if (!a) throw notFound('Set not found');
-  return prisma.$transaction((tx) =>
+  const itemBefore = await prisma.setItem.findFirst({
+    where: { id: itemId, inventoryId: a.inventoryId },
+    select: { email: true },
+  });
+  const res = await prisma.$transaction((tx) =>
     updateSetItemStatusTx(tx, { actor, inventoryId: a.inventoryId, itemId, targetStatus: action, reason, buyerIdScope: buyerId, ip }),
   );
+  if (itemBefore?.email) {
+    const title = `Email ${action} in ${res.inventoryCode}`;
+    const tgBody = [
+      `⚠️ ${title}`,
+      `Buyer: ${a.buyer.user.name} (${a.buyer.buyerCode})`,
+      `Set: ${res.inventoryCode} (${res.service?.name || 'set'})`,
+      `Email: ${itemBefore.email}`,
+      ...(reason ? [`Reason: ${reason}`] : []),
+      '',
+      'Replace via bot:',
+      `/rep ${itemBefore.email} new@email.com`,
+    ].join('\n');
+    await sendTelegramToAdmins(title, tgBody);
+  }
+  return res;
 }
 
 /** Admin-only view of all emails moved to HOLD, WIPED, or REMOVED, split into 3 separate lists. */

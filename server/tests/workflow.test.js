@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { api, resetDb, mkUser, mkBuyer, loginAs, mkService, mkInventory, key } from './helpers.js';
 import { prisma } from '../src/lib/prisma.js';
+import { handleTelegramMessage, setTelegramTransport, REP_FORMAT_HELP } from '../src/services/telegramService.js';
 
 let admin, b1, b2, buyer1, buyer2, svc, inv1, inv2, inv3;
 const P = '/api/v1';
@@ -318,5 +319,131 @@ describe('automatic stock movement, hold/wipe/issue & email removal', () => {
     expect(aAfter.paidThrough).toBeNull();
     // can re-verify cleanly
     expect((await api().post(`${P}/payments/${pid}/verify`).set(admin.auth)).status).toBe(200);
+  });
+});
+
+describe('Telegram bot: linking, /rep, /search & buyer notifications', () => {
+  it('links admin & buyer via single-use code, enforces admin RBAC, runs /search & /rep, and notifies buyer with old/new email & optional password', async () => {
+    const sentMessages = [];
+    setTelegramTransport(async (_token, method, payload) => {
+      if (method === 'getMe') return { id: 999, is_bot: true, first_name: 'MailStockBot', username: 'mailstock_test_bot' };
+      if (method === 'sendMessage') {
+        sentMessages.push({ chatId: String(payload.chat_id), text: payload.text });
+        return { message_id: sentMessages.length };
+      }
+      return true;
+    });
+
+    try {
+      // Save bot token via admin endpoint (stored encrypted, never returned raw)
+      expect((await api().post(`${P}/telegram/bot-token`).set(b1.auth).send({ token: '123:FAKE_TOKEN' })).status).toBe(403);
+      const tokRes = await api().post(`${P}/telegram/bot-token`).set(admin.auth).send({ token: '123456:TEST_BOT_TOKEN' });
+      expect(tokRes.status).toBe(200);
+      expect(tokRes.body.botConfigured).toBe(true);
+      expect(tokRes.body.botUsername).toBe('mailstock_test_bot');
+      expect(JSON.stringify(tokRes.body)).not.toContain('TEST_BOT_TOKEN');
+
+      // Unlinked user cannot run /rep or /search
+      const unauthReply = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/search any@x.com' });
+      expect(unauthReply).toContain('Unauthorized');
+
+      // Link Admin (chat 7001) and Buyer 1 (chat 8001)
+      const adminCodeRes = await api().post(`${P}/telegram/link-code`).set(admin.auth);
+      expect(adminCodeRes.status).toBe(201);
+      expect(adminCodeRes.body.deepLink).toContain('mailstock_test_bot');
+      const linkAdminReply = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: `/start ${adminCodeRes.body.code}` });
+      expect(linkAdminReply).toContain('Linked as Admin');
+
+      // Reusing the single-use code fails
+      const reuseReply = await handleTelegramMessage({ chat: { id: 7002 }, from: { id: 7002 }, text: `/start ${adminCodeRes.body.code}` });
+      expect(reuseReply).toContain('Invalid or expired');
+
+      const buyerCodeRes = await api().post(`${P}/telegram/link-code`).set(b1.auth);
+      const linkBuyerReply = await handleTelegramMessage({ chat: { id: 8001 }, from: { id: 8001 }, text: `/start ${buyerCodeRes.body.code}` });
+      expect(linkBuyerReply).toContain('BUY001');
+
+      // Linked Buyer cannot use admin commands /rep or /search
+      const buyerRepTry = await handleTelegramMessage({ chat: { id: 8001 }, from: { id: 8001 }, text: '/rep' });
+      expect(buyerRepTry).toContain('Admin access required');
+      const buyerSearchTry = await handleTelegramMessage({ chat: { id: 8001 }, from: { id: 8001 }, text: '/search x' });
+      expect(buyerSearchTry).toContain('Admin access required');
+
+      // Create a set assigned to Buyer 1
+      const tgSvc = await mkService('7.00', 30, 'TgNetflix');
+      const bulk = await api().post(`${P}/inventory/bulk-assign`).set(admin.auth).send({
+        serviceId: tgSvc.id,
+        buyerId: buyer1.id,
+        price: '7.00',
+        sets: [{
+          emails: [
+            { email: 'tg-old1@blowfan.com', credential: 'init-pw-1' },
+            { email: 'tg-old2@blowfan.com', credential: 'init-pw-2' },
+          ],
+        }],
+      });
+      expect(bulk.status).toBe(201);
+      const createdSet = await prisma.inventory.findFirst({ where: { serviceId: tgSvc.id } });
+
+      // /search returns buyer name, buyer code, and set code (never password)
+      const searchFmt = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/search' });
+      expect(searchFmt).toContain('/search email@domain.com');
+
+      const searchHit = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/search tg-old1@blowfan.com' });
+      expect(searchHit).toContain('buyer1 (BUY001)');
+      expect(searchHit).toContain(createdSet.inventoryCode);
+      expect(searchHit).not.toContain('init-pw-1');
+
+      // /rep with no args returns format help
+      const repFmt = await handleTelegramMessage({ chat: { id: 7001 }, from: { id: 7001 }, text: '/rep' });
+      expect(repFmt).toBe(REP_FORMAT_HELP);
+
+      // /rep with optional password updates web DB AND notifies Buyer 1 on Telegram + Website
+      sentMessages.length = 0;
+      const repOk = await handleTelegramMessage({
+        chat: { id: 7001 },
+        from: { id: 7001 },
+        text: '/rep tg-old1@blowfan.com tg-new1@blowfan.com MyOptPass99',
+      });
+      expect(repOk).toContain('Email Replaced');
+      expect(repOk).toContain('buyer1 (BUY001)');
+      expect(repOk).toContain(createdSet.inventoryCode);
+      expect(repOk).not.toContain('MyOptPass99'); // admin echo doesn't leak password
+
+      // Buyer received Telegram DM with old email, new email, and optional password
+      const buyerDm = sentMessages.find((m) => m.chatId === '8001');
+      expect(buyerDm).toBeTruthy();
+      expect(buyerDm.text).toContain('Old email: tg-old1@blowfan.com');
+      expect(buyerDm.text).toContain('New email: tg-new1@blowfan.com');
+      expect(buyerDm.text).toContain('Password: MyOptPass99');
+
+      // Buyer also sees it on Website (My Sets + Notifications)
+      const buyerSets = (await api().get(`${P}/me/sets`).set(b1.auth)).body.items;
+      const webSet = buyerSets.find((x) => x.inventoryCode === createdSet.inventoryCode && x.service === tgSvc.name);
+      expect(webSet.emails).toContain('tg-new1@blowfan.com');
+      expect(webSet.emails).not.toContain('tg-old1@blowfan.com');
+      expect(webSet.items.find((i) => i.email === 'tg-new1@blowfan.com').recentlyReplaced).toBe(true);
+
+      const buyerNotifs = (await api().get(`${P}/me/notifications`).set(b1.auth)).body.items;
+      expect(buyerNotifs[0].body).toContain('Old email: tg-old1@blowfan.com');
+      expect(buyerNotifs[0].body).toContain('New email: tg-new1@blowfan.com');
+      expect(buyerNotifs[0].body).toContain('Password: MyOptPass99');
+
+      // Website replace WITHOUT password notifies Buyer on Telegram + Website without Password line
+      sentMessages.length = 0;
+      const item2 = webSet.items.find((i) => i.email === 'tg-old2@blowfan.com');
+      const webRep = await api()
+        .post(`${P}/inventory/${createdSet.id}/items/${item2.id}/replace`)
+        .set(admin.auth)
+        .send({ email: 'tg-new2@blowfan.com' });
+      expect(webRep.status).toBe(200);
+
+      const buyerDm2 = sentMessages.find((m) => m.chatId === '8001');
+      expect(buyerDm2).toBeTruthy();
+      expect(buyerDm2.text).toContain('Old email: tg-old2@blowfan.com');
+      expect(buyerDm2.text).toContain('New email: tg-new2@blowfan.com');
+      expect(buyerDm2.text).not.toContain('Password:');
+    } finally {
+      setTelegramTransport(null);
+    }
   });
 });

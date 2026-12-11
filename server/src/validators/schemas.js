@@ -111,3 +111,6 @@ export const buyerSetItemActionBody = z.object({
   action: z.enum(['HOLD', 'WIPED', 'REMOVED']),
   reason: z.string().trim().max(300).optional(),
 });
+export const telegramTokenBody = z.object({
+  token: z.string().trim().max(300).optional().default(''),
+});

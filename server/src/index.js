@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { createApp } from './app.js';
 import { config } from './lib/config.js';
 import { prisma } from './lib/prisma.js';
+import { startTelegramBot, stopTelegramBot } from './services/telegramService.js';
 
 /** First-boot safety net for fresh Railway PostgreSQL: creates initial admin only if User table is empty. */
 async function bootstrapIfEmpty() {
@@ -31,8 +32,16 @@ const app = createApp();
 bootstrapIfEmpty()
   .catch((e) => console.error('[bootstrap] failed:', e.message))
   .finally(() => {
-    const server = app.listen(config.port, () => console.log(`MailStock API listening on :${config.port}`));
-    const stop = async () => { server.close(); await prisma.$disconnect(); process.exit(0); };
+    const server = app.listen(config.port, () => {
+      console.log(`MailStock API listening on :${config.port}`);
+      startTelegramBot();
+    });
+    const stop = async () => {
+      stopTelegramBot();
+      server.close();
+      await prisma.$disconnect();
+      process.exit(0);
+    };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
   });

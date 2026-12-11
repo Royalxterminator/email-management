@@ -342,6 +342,7 @@ function SetDetail({ id, onClose, onChanged, onAssign }) {
   const [pendingAction, setPendingAction] = useState(null); // 'HOLD' | 'WIPED' | 'ISSUE' | 'AVAILABLE' | 'REMOVE'
   const [replacing, setReplacing] = useState(null); // { id, email }
   const [replaceInput, setReplaceInput] = useState('');
+  const [replacePass, setReplacePass] = useState('');
   const [editingPrice, setEditingPrice] = useState(false);
   const [priceInput, setPriceInput] = useState('');
   const [addingEmails, setAddingEmails] = useState(false);
@@ -395,15 +396,16 @@ function SetDetail({ id, onClose, onChanged, onAssign }) {
   const submitReplace = async (e) => {
     e.preventDefault();
     const parsed = parseLine(replaceInput);
+    const credential = replacePass.trim() || parsed.credential || undefined;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parsed.email)) {
       toast('Enter a valid email address', 'error');
       return;
     }
     setBusy(true);
     try {
-      await api.post(`/inventory/${id}/items/${replacing.id}/replace`, parsed);
+      await api.post(`/inventory/${id}/items/${replacing.id}/replace`, { email: parsed.email, credential });
       toast(`Replaced ${replacing.email} with ${parsed.email} in ${set.inventoryCode}`);
-      setReplacing(null); setReplaceInput(''); setCreds(null);
+      setReplacing(null); setReplaceInput(''); setReplacePass(''); setCreds(null);
       reload(); onChanged();
     } catch (er) { toast(apiErr(er), 'error'); } finally { setBusy(false); }
   };
@@ -593,17 +595,26 @@ function SetDetail({ id, onClose, onChanged, onAssign }) {
               <form onSubmit={submitReplace} className="mt-2 space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-500/30 dark:bg-indigo-950/30">
                 <div className="text-xs font-medium">
                   Replace <span className="font-mono">{replacing.email}</span> in <span className="font-mono">{set.inventoryCode}</span>
+                  <span className="ml-1 text-[11px] font-normal text-slate-500">(buyer will be notified with old email, new email & optional password)</span>
                 </div>
-                <input
-                  className="input font-mono text-xs"
-                  autoFocus
-                  required
-                  placeholder="newemail@domain.com  (or newemail@domain.com,password)"
-                  value={replaceInput}
-                  onChange={(e) => setReplaceInput(e.target.value)}
-                />
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    className="input font-mono text-xs"
+                    autoFocus
+                    required
+                    placeholder="New email (e.g. new@domain.com)"
+                    value={replaceInput}
+                    onChange={(e) => setReplaceInput(e.target.value)}
+                  />
+                  <input
+                    className="input font-mono text-xs"
+                    placeholder="Password (optional)"
+                    value={replacePass}
+                    onChange={(e) => setReplacePass(e.target.value)}
+                  />
+                </div>
                 <div className="flex justify-end gap-2">
-                  <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => { setReplacing(null); setReplaceInput(''); }}>Cancel</button>
+                  <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => { setReplacing(null); setReplaceInput(''); setReplacePass(''); }}>Cancel</button>
                   <button className="btn-primary !py-1 text-xs" disabled={busy || !replaceInput.trim()}>{busy ? 'Replacing…' : 'Confirm replace'}</button>
                 </div>
               </form>

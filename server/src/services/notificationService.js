@@ -25,7 +25,7 @@ function detectCategory(title, body) {
 /** Admin notifications enriched with buyer identity and live payment status (so pending payments can be verified inline). */
 export async function listAdminNotifications(userId, { limit = 200 } = {}) {
   const rows = await prisma.notification.findMany({
-    where: { userId },
+    where: { userId, channel: 'IN_APP' },
     orderBy: { createdAt: 'desc' },
     take: limit,
     select: { id: true, title: true, body: true, readAt: true, createdAt: true },
@@ -104,6 +104,6 @@ export async function listAdminNotifications(userId, { limit = 200 } = {}) {
 }
 
 export async function markAllNotificationsRead(userId) {
-  await prisma.notification.updateMany({ where: { userId, readAt: null }, data: { readAt: new Date() } });
+  await prisma.notification.updateMany({ where: { userId, channel: 'IN_APP', readAt: null }, data: { readAt: new Date() } });
   return { ok: true };
 }

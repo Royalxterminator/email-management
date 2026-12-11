@@ -4,6 +4,7 @@ import * as inv from '../services/inventoryService.js';
 import * as pay from '../services/paymentService.js';
 import { adminStats, monthlyRevenueByBuyer } from '../services/dashboardService.js';
 import * as notif from '../services/notificationService.js';
+import * as tg from '../services/telegramService.js';
 import { prisma } from '../lib/prisma.js';
 import { pageParams, paged } from '../middleware/common.js';
 import { safeUser } from '../lib/serialize.js';
@@ -82,6 +83,13 @@ export const adminNotifCtl = {
   readAll: async (req, res) => res.json(await notif.markAllNotificationsRead(req.user.id)),
 };
 
+export const telegramCtl = {
+  status: async (req, res) => res.json(await tg.getTelegramStatus(req.user)),
+  createLinkCode: async (req, res) => res.status(201).json(await tg.createLinkCode(req.user.id)),
+  unlink: async (req, res) => res.json(await tg.unlinkTelegram(req.user, ip(req))),
+  updateBotToken: async (req, res) => res.json(await tg.updateBotToken(req.user, req.body.token, ip(req))),
+};
+
 // Buyer portal: EVERY query below is scoped by req.buyerId, never by an id from the URL alone.
 export const meCtl = {
   overview: async (req, res) => res.json(await pay.buyerOverview(req.buyerId)),
@@ -108,7 +116,7 @@ export const meCtl = {
   },
   notifications: async (req, res) => {
     const p = pageParams(req.query);
-    const where = { userId: req.user.id };
+    const where = { userId: req.user.id, channel: 'IN_APP' };
     const [items, total] = await Promise.all([
       prisma.notification.findMany({ where, orderBy: { createdAt: 'desc' }, skip: p.skip, take: p.take,
         select: { id: true, title: true, body: true, readAt: true, createdAt: true } }),

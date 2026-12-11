@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler as h, validate as v, authenticate, requireRole, buyerScope, blockIfMustChangePassword as noTemp, loginLimiter, paymentLimiter } from '../middleware/common.js';
 import * as S from '../validators/schemas.js';
-import { authCtl, buyerCtl, inventoryCtl, serviceCtl, paymentCtl, dashboardCtl, adminNotifCtl, meCtl } from '../controllers/index.js';
+import { authCtl, buyerCtl, inventoryCtl, serviceCtl, paymentCtl, dashboardCtl, adminNotifCtl, telegramCtl, meCtl } from '../controllers/index.js';
 
 const r = Router();
 const admin = requireRole('ADMIN', 'SUPER_ADMIN');
@@ -15,6 +15,12 @@ r.post('/auth/refresh', loginLimiter, v({ body: S.refreshBody }), h(authCtl.refr
 r.post('/auth/logout', authenticate, h(authCtl.logout));
 r.get('/auth/me', authenticate, h(authCtl.me));
 r.post('/auth/change-password', authenticate, loginLimiter, v({ body: S.changePasswordBody }), h(authCtl.changePassword));
+
+// --- telegram linking (shared by Admin & Buyer)
+r.get('/telegram/status', authenticate, noTemp, h(telegramCtl.status));
+r.post('/telegram/link-code', authenticate, noTemp, h(telegramCtl.createLinkCode));
+r.delete('/telegram/link', authenticate, noTemp, h(telegramCtl.unlink));
+r.post('/telegram/bot-token', authenticate, noTemp, admin, v({ body: S.telegramTokenBody }), h(telegramCtl.updateBotToken));
 
 // --- admin area
 const a = Router();

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Check, Copy, CreditCard, Eye, Pencil, Plus, Search } from 'lucide-react';
+import { Bot, Check, Copy, CreditCard, ExternalLink, Eye, Link2, Pencil, Plus, RefreshCw, Search, Unlink } from 'lucide-react';
 import api, { errMsg, fdate, fdt, inr, uuid } from '../api';
 import { useApp } from '../context';
 import { Badge, Empty, ErrorBox, Modal, Pager, Spinner, Stat, ThreeMonthStrip, useFetch } from '../components/ui';
@@ -552,16 +552,139 @@ export function BuyerPayments() {
 }
 
 export function BuyerNotifications() {
+  const { toast } = useApp();
   const { data, loading, error, reload } = useFetch('/me/notifications');
+  const tg = useFetch('/telegram/status');
+  const [linkInfo, setLinkInfo] = useState(null);
+  const [tgBusy, setTgBusy] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(null);
+
+  const copyText = (text, key) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
+  };
+
+  const generateCode = async () => {
+    setTgBusy(true);
+    try {
+      const { data: res } = await api.post('/telegram/link-code');
+      setLinkInfo(res);
+    } catch (er) {
+      toast(errMsg(er), 'error');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const unlinkTg = async () => {
+    if (!window.confirm('Disconnect Telegram notifications?')) return;
+    setTgBusy(true);
+    try {
+      await api.delete('/telegram/link');
+      setLinkInfo(null);
+      toast('Telegram disconnected');
+      tg.reload();
+    } catch (er) {
+      toast(errMsg(er), 'error');
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
   if (loading) return <Spinner />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">Notifications</h1>
+
+      {/* Telegram Instant Alerts card */}
+      <div className="card space-y-2.5 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <Bot className="h-4 w-4 text-indigo-500" />
+            <span>Telegram Replacement Alerts</span>
+          </div>
+          <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={tg.reload} title="Refresh Telegram status">
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {tg.loading ? (
+          <div className="text-xs text-slate-500">Checking Telegram connection…</div>
+        ) : tg.data?.linked ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-slate-600 dark:text-slate-300">
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">● Connected</span>
+              {' '}· You will automatically receive Telegram messages when an email is replaced (old email, new email & optional password).
+            </div>
+            <button type="button" className="btn-ghost !px-2.5 !py-1 text-xs text-rose-600 dark:text-rose-400" disabled={tgBusy} onClick={unlinkTg}>
+              <Unlink className="h-3.5 w-3.5" />Unlink
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2 text-xs">
+            <p className="text-slate-500">
+              Connect Telegram to receive instant notifications whenever an email in your sets is replaced.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-primary !py-1.5 text-xs" disabled={tgBusy} onClick={generateCode}>
+                <Link2 className="h-3.5 w-3.5" />{tgBusy ? 'Generating…' : 'Connect Telegram'}
+              </button>
+              {linkInfo && (
+                <button type="button" className="btn-ghost !py-1.5 text-xs" onClick={tg.reload}>
+                  Check connection
+                </button>
+              )}
+            </div>
+            {linkInfo && (
+              <div className="space-y-2 rounded-lg bg-indigo-50/70 p-2.5 dark:bg-indigo-950/30">
+                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Send this command to {linkInfo.botUsername ? <b>@{linkInfo.botUsername}</b> : 'the MailStock Telegram bot'} (valid for 15 minutes):
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="rounded bg-white px-2.5 py-1 font-mono text-xs font-semibold text-indigo-700 dark:bg-slate-900 dark:text-indigo-300">
+                    {linkInfo.command}
+                  </code>
+                  <button type="button" className="btn-ghost !px-2 !py-1 text-xs" onClick={() => copyText(linkInfo.command, 'tg-cmd')}>
+                    {copiedKey === 'tg-cmd' ? <><Check className="h-3.5 w-3.5 text-emerald-500" />Copied</> : <><Copy className="h-3.5 w-3.5" />Copy</>}
+                  </button>
+                  {linkInfo.deepLink && (
+                    <a href={linkInfo.deepLink} target="_blank" rel="noreferrer" className="btn-primary !px-2.5 !py-1 text-xs">
+                      Open in Telegram <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="card divide-y divide-slate-100 dark:divide-slate-800">
-        {data.items.length === 0 ? <Empty title="No notifications" /> : data.items.map((n) => (
-          <div key={n.id} className="px-4 py-3"><div className="text-sm font-medium">{n.title}</div><div className="text-sm text-slate-500">{n.body}</div><div className="mt-0.5 text-xs text-slate-400">{fdt(n.createdAt)}</div></div>
-        ))}
+        {data.items.length === 0 ? <Empty title="No notifications" /> : data.items.map((n) => {
+          const isReplacement = n.title?.toLowerCase().includes('replaced');
+          return (
+            <div key={n.id} className="px-4 py-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-sm font-medium">{n.title}</div>
+                {isReplacement && (
+                  <button
+                    type="button"
+                    className="btn-ghost shrink-0 !px-2 !py-0.5 text-[11px]"
+                    onClick={() => copyText(n.body, n.id)}
+                  >
+                    {copiedKey === n.id ? <><Check className="h-3 w-3 text-emerald-500" />Copied</> : <><Copy className="h-3 w-3" />Copy details</>}
+                  </button>
+                )}
+              </div>
+              <div className={`mt-1 whitespace-pre-line ${isReplacement ? 'rounded-md bg-slate-50 p-2 font-mono text-xs text-slate-700 dark:bg-slate-800/60 dark:text-slate-200' : 'text-sm text-slate-500'}`}>
+                {n.body}
+              </div>
+              <div className="mt-1 text-xs text-slate-400">{fdt(n.createdAt)}</div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

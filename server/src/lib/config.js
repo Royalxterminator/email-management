@@ -16,6 +16,7 @@ export const config = {
   accessTtl: process.env.ACCESS_TOKEN_TTL || '15m',
   refreshTtl: process.env.REFRESH_TOKEN_TTL || '7d',
   credentialKey: required('CREDENTIAL_ENCRYPTION_KEY'),
+  telegramBotToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
   isTest: process.env.NODE_ENV === 'test',
 };
 
