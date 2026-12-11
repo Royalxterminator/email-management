@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "npm --prefix client install --include=dev && npm --prefix client run build && npm --prefix server install --include=dev && npm --prefix server exec prisma generate",
-    "start": "npm --prefix server exec prisma migrate deploy && npm --prefix server start"
+    "build": "cd client && npm install --include=dev && npm run build && cd ../server && npm install --include=dev && npx prisma generate",
+    "start": "cd server && npx prisma migrate deploy && npm start"
   }
 }
