@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Download, KeyRound, MoreVertical, Plus, Trash2 } from 'lucide-react';
 import api, { downloadBuyerTxt, errMsg, fdate } from '../api';
 import { useApp } from '../context';
 import { Badge, Empty, ErrorBox, Field, Modal, Pager, Spinner, useFetch } from '../components/ui';
@@ -57,42 +57,101 @@ export default function AdminBuyers() {
     }
   };
 
+  const openBuyerMenu = (x, y, buyer) => {
+    const safeX = typeof window !== 'undefined' ? Math.min(x, Math.max(12, window.innerWidth - 205)) : x;
+    const safeY = typeof window !== 'undefined' ? Math.min(y, Math.max(12, window.innerHeight - 140)) : y;
+    setCtxMenu({ x: safeX, y: safeY, buyer });
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">Buyers</h1>
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <h1 className="text-lg font-semibold sm:text-xl">Buyers</h1>
         <div className="flex gap-2">
-          <input className="input !w-56" placeholder="Search code, name, username" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
-          <button className="btn-primary" onClick={() => setOpen(true)}><Plus className="h-4 w-4" />New buyer</button>
+          <input className="input sm:!w-56" placeholder="Search code, name, username" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+          <button className="btn-primary shrink-0" onClick={() => setOpen(true)}><Plus className="h-4 w-4" />New buyer</button>
         </div>
       </div>
-      <div className="card overflow-x-auto">
+      <div className="card overflow-hidden">
         {loading ? <Spinner /> : error ? <div className="p-4"><ErrorBox message={error} onRetry={reload} /></div> : data.items.length === 0 ? <Empty title="No buyers found" hint="Create the first buyer account." /> : (
           <>
-            <table className="w-full">
-              <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">ID</th><th className="th">Name</th><th className="th">Username</th><th className="th">Active sets</th><th className="th">Total emails</th><th className="th">Status</th><th className="th">Created</th><th className="th" /></tr></thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {data.items.map((b) => (
-                  <tr
-                    key={b.id}
-                    onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, buyer: b }); }}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                    title="Right-click for options"
-                  ><td className="td font-mono">{b.buyerCode}</td><td className="td font-medium">{b.name}</td><td className="td">{b.username}</td><td className="td">{b.activeSets}</td><td className="td font-medium">{b.totalEmails ?? 0}</td>
-                    <td className="td"><Badge value={b.isActive ? 'ACTIVE' : 'REJECTED'} /></td><td className="td">{fdate(b.createdAt)}</td>
-                    <td className="td text-right">
-                      <button
-                        className="btn-ghost !px-2 !py-1 text-xs"
-                        onClick={() => downloadBuyerTxt(b).catch((e) => toast(errMsg(e), 'error'))}
-                        title="Download full buyer backup (.txt)"
-                      >
-                        <Download className="h-3.5 w-3.5" />.txt
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {/* Mobile cards */}
+            <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
+              {data.items.map((b) => (
+                <div key={b.id} className="flex items-center justify-between gap-2 p-3.5 text-xs">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-semibold">{b.name}</span>
+                      <Badge value={b.isActive ? 'ACTIVE' : 'REJECTED'} />
+                    </div>
+                    <div className="truncate font-mono text-slate-500">{b.buyerCode} · @{b.username}</div>
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">{b.activeSets} set{b.activeSets === 1 ? '' : 's'}</span>
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">{b.totalEmails ?? 0} email{(b.totalEmails ?? 0) === 1 ? '' : 's'}</span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      className="btn-ghost !px-2 !py-1 text-xs"
+                      onClick={() => downloadBuyerTxt(b).catch((e) => toast(errMsg(e), 'error'))}
+                    >
+                      <Download className="h-3.5 w-3.5" />.txt
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost !p-1.5 text-slate-500"
+                      aria-label="Buyer actions"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        openBuyerMenu(rect.left, rect.bottom + 4, b);
+                      }}
+                    >
+                      <MoreVertical className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full">
+                <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">ID</th><th className="th">Name</th><th className="th">Username</th><th className="th">Active sets</th><th className="th">Total emails</th><th className="th">Status</th><th className="th">Created</th><th className="th" /></tr></thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {data.items.map((b) => (
+                    <tr
+                      key={b.id}
+                      onContextMenu={(e) => { e.preventDefault(); openBuyerMenu(e.clientX, e.clientY, b); }}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                      title="Right-click for options"
+                    ><td className="td whitespace-nowrap font-mono">{b.buyerCode}</td><td className="td font-medium">{b.name}</td><td className="td">{b.username}</td><td className="td">{b.activeSets}</td><td className="td font-medium">{b.totalEmails ?? 0}</td>
+                      <td className="td"><Badge value={b.isActive ? 'ACTIVE' : 'REJECTED'} /></td><td className="td whitespace-nowrap">{fdate(b.createdAt)}</td>
+                      <td className="td whitespace-nowrap text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            className="btn-ghost !px-2 !py-1 text-xs"
+                            onClick={() => downloadBuyerTxt(b).catch((e) => toast(errMsg(e), 'error'))}
+                            title="Download full buyer backup (.txt)"
+                          >
+                            <Download className="h-3.5 w-3.5" />.txt
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost !p-1.5 text-slate-500"
+                            aria-label="Buyer actions"
+                            onClick={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              openBuyerMenu(rect.left, rect.bottom + 4, b);
+                            }}
+                          >
+                            <MoreVertical className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <Pager page={data.page} limit={data.limit} total={data.total} onPage={setPage} />
           </>
         )}

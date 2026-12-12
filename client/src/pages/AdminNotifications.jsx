@@ -205,26 +205,26 @@ export default function AdminNotifications() {
                                   <div
                                     key={n.id}
                                     onClick={() => clickable && openNotificationTarget(n)}
-                                    className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs ${clickable ? 'cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/60' : ''}`}
+                                    className={`flex flex-col gap-2 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between ${clickable ? 'cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/60' : ''}`}
                                   >
-                                    <div className="min-w-0 flex-1 space-y-0.5">
-                                      <div className="flex items-center gap-1.5 font-medium text-slate-900 dark:text-slate-100">
+                                    <div className="min-w-0 flex-1 space-y-0.5 break-words">
+                                      <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900 dark:text-slate-100">
                                         <span>{n.title}</span>
                                         {pay?.sets?.length > 0 && (
                                           <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
                                             ({pay.sets.map((s) => s.inventoryCode).join(', ')})
                                           </span>
                                         )}
-                                        {clickable && <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />}
+                                        {clickable && <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
                                       </div>
-                                      <div className="text-slate-600 dark:text-slate-300">{n.body}</div>
+                                      <div className="break-all text-slate-600 dark:text-slate-300">{n.body}</div>
                                       <div className="text-[11px] text-slate-500">
                                         <strong className="font-semibold text-slate-700 dark:text-slate-200">{fdt(n.createdAt)}</strong>
                                       </div>
                                     </div>
 
                                     {pay && (
-                                      <div className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                                      <div className="flex shrink-0 items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                                         {pay.status === 'SUBMITTED' ? (
                                           <>
                                             <button

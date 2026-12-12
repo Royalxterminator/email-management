@@ -57,80 +57,161 @@ export function BuyerSets() {
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">My sets</h1>
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <h1 className="text-lg font-semibold sm:text-xl">My sets</h1>
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
             <input
-              className="input !w-60 !pl-8"
+              className="input !pl-8 sm:!w-60"
               placeholder="Search email or set no…"
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
-          <button className="btn-ghost" disabled={!eligible.length} onClick={() => setSel(new Set(eligible.map((s) => s.assignmentId)))}>Select all eligible</button>
-          <span className="text-sm">Selected: <b>{inr(total)}</b></span>
-          <button className="btn-primary" disabled={!sel.size} onClick={() => setPay(true)}>Mark as paid…</button>
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start">
+            <button className="btn-ghost !px-2.5 !py-1.5 text-xs sm:!px-3.5 sm:!py-2 sm:text-sm" disabled={!eligible.length} onClick={() => setSel(new Set(eligible.map((s) => s.assignmentId)))}>Select all eligible</button>
+            <span className="text-xs sm:text-sm">Selected: <b>{inr(total)}</b></span>
+            <button className="btn-primary !px-3 !py-1.5 text-xs sm:!px-3.5 sm:!py-2 sm:text-sm" disabled={!sel.size} onClick={() => setPay(true)}>Mark as paid…</button>
+          </div>
         </div>
       </div>
-      <div className="card overflow-x-auto">
+      <div className="card overflow-hidden">
         {items.length === 0 ? <Empty title="No sets assigned yet" hint="Your admin will assign sets to you." /> : visible.length === 0 ? <Empty title="No matching email found" hint={`No set contains "${q}".`} /> : (
-          <table className="w-full">
-            <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th" /><th className="th">Set</th><th className="th">Service</th><th className="th">Amount</th><th className="th">Renewal</th><th className="th">Status</th><th className="th" /></tr></thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <>
+            {/* Mobile card list */}
+            <div className="divide-y divide-slate-200 md:hidden dark:divide-slate-800">
               {visible.map((s) => {
                 const matchedEmails = term ? s.emails.filter((e) => e.toLowerCase().includes(term)) : [];
                 const isPaid = s.billingStatus === 'PAID';
                 const isPendingVerify = s.billingStatus === 'PENDING_VERIFICATION';
                 const rowTint = isPaid
-                  ? 'bg-emerald-50/50 hover:bg-emerald-50 dark:bg-emerald-500/5 dark:hover:bg-emerald-500/10'
-                  : 'bg-amber-50/50 hover:bg-amber-50 dark:bg-amber-500/5 dark:hover:bg-amber-500/10';
+                  ? 'bg-emerald-50/50 active:bg-emerald-50 dark:bg-emerald-500/5 dark:active:bg-emerald-500/15'
+                  : 'bg-amber-50/50 active:bg-amber-50 dark:bg-amber-500/5 dark:active:bg-amber-500/15';
                 return (
-                <tr key={s.assignmentId} className={`cursor-pointer transition ${rowTint}`} onClick={() => setCred(s)}>
-                  <td className="td" onClick={(e) => e.stopPropagation()}><input type="checkbox" disabled={!s.payable} checked={sel.has(s.assignmentId)} onChange={() => toggle(s.assignmentId)} /></td>
-                  <td className="td">
-                    <div className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{s.inventoryCode}</div>
+                  <div
+                    key={s.assignmentId}
+                    onClick={() => setCred(s)}
+                    className={`cursor-pointer space-y-2 p-3.5 transition ${rowTint}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 shrink-0"
+                          disabled={!s.payable}
+                          checked={sel.has(s.assignmentId)}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => toggle(s.assignmentId)}
+                        />
+                        <span className="whitespace-nowrap font-mono text-sm font-semibold text-indigo-600 dark:text-indigo-400">
+                          {s.inventoryCode}
+                        </span>
+                        <span className="truncate text-xs text-slate-500">· {s.service}</span>
+                      </div>
+                      {isPaid ? (
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500" />Paid
+                        </span>
+                      ) : isPendingVerify ? (
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                          <span className="h-2 w-2 rounded-full bg-amber-500" />Pending verify
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                          <span className="h-2 w-2 rounded-full bg-amber-500" />Pending
+                        </span>
+                      )}
+                    </div>
+
                     {matchedEmails.length > 0 ? (
-                      <div className="mt-0.5 flex flex-wrap gap-1">
+                      <div className="flex flex-wrap gap-1">
                         {matchedEmails.slice(0, 3).map((em) => (
-                          <span key={em} className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                          <span key={em} className="break-all rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
                             {em}
                           </span>
                         ))}
                         {matchedEmails.length > 3 && <span className="text-[11px] text-slate-500">+{matchedEmails.length - 3} more</span>}
                       </div>
                     ) : (
-                      <div className="max-w-[18rem] truncate text-xs text-slate-500">{s.emails.length} email(s) · {s.emails.join(', ')}</div>
+                      <div className="truncate text-xs text-slate-500">
+                        {s.emails.length} email(s) · {s.emails.join(', ')}
+                      </div>
                     )}
-                  </td>
-                  <td className="td">{s.service}</td>
-                  <td className="td">
-                    <div className="font-medium">{inr(s.totalAmount ?? s.price)}</div>
-                    <div className="text-[11px] text-slate-500">{s.emailCount ?? s.emails.length} × {inr(s.price)}</div>
-                  </td>
-                  <td className="td">{fdate(s.renewalDate)}</td>
-                  <td className="td">
-                    {isPaid ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
-                        <span className="h-2 w-2 rounded-full bg-emerald-500" />Paid
-                      </span>
-                    ) : isPendingVerify ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
-                        <span className="h-2 w-2 rounded-full bg-amber-500" />Pending verify
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
-                        <span className="h-2 w-2 rounded-full bg-amber-500" />Pending
-                      </span>
-                    )}
-                  </td>
-                  <td className="td" onClick={(e) => e.stopPropagation()}><button className="btn-ghost !px-2.5 !py-1" onClick={() => setCred(s)}>Open set</button></td>
-                </tr>
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5 text-xs">
+                      <div>
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">{inr(s.totalAmount ?? s.price)}</span>
+                        <span className="ml-1 text-slate-500">({s.emailCount ?? s.emails.length} × {inr(s.price)})</span>
+                      </div>
+                      <div className="text-slate-500">
+                        Renewal: <span className="font-medium text-slate-700 dark:text-slate-300">{fdate(s.renewalDate)}</span>
+                      </div>
+                    </div>
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
+            </div>
+
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full">
+                <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th" /><th className="th">Set</th><th className="th">Service</th><th className="th">Amount</th><th className="th">Renewal</th><th className="th">Status</th><th className="th" /></tr></thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {visible.map((s) => {
+                    const matchedEmails = term ? s.emails.filter((e) => e.toLowerCase().includes(term)) : [];
+                    const isPaid = s.billingStatus === 'PAID';
+                    const isPendingVerify = s.billingStatus === 'PENDING_VERIFICATION';
+                    const rowTint = isPaid
+                      ? 'bg-emerald-50/50 hover:bg-emerald-50 dark:bg-emerald-500/5 dark:hover:bg-emerald-500/10'
+                      : 'bg-amber-50/50 hover:bg-amber-50 dark:bg-amber-500/5 dark:hover:bg-amber-500/10';
+                    return (
+                    <tr key={s.assignmentId} className={`cursor-pointer transition ${rowTint}`} onClick={() => setCred(s)}>
+                      <td className="td" onClick={(e) => e.stopPropagation()}><input type="checkbox" disabled={!s.payable} checked={sel.has(s.assignmentId)} onChange={() => toggle(s.assignmentId)} /></td>
+                      <td className="td">
+                        <div className="whitespace-nowrap font-mono font-semibold text-indigo-600 dark:text-indigo-400">{s.inventoryCode}</div>
+                        {matchedEmails.length > 0 ? (
+                          <div className="mt-0.5 flex flex-wrap gap-1">
+                            {matchedEmails.slice(0, 3).map((em) => (
+                              <span key={em} className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                                {em}
+                              </span>
+                            ))}
+                            {matchedEmails.length > 3 && <span className="text-[11px] text-slate-500">+{matchedEmails.length - 3} more</span>}
+                          </div>
+                        ) : (
+                          <div className="max-w-[18rem] truncate text-xs text-slate-500">{s.emails.length} email(s) · {s.emails.join(', ')}</div>
+                        )}
+                      </td>
+                      <td className="td whitespace-nowrap">{s.service}</td>
+                      <td className="td whitespace-nowrap">
+                        <div className="font-medium">{inr(s.totalAmount ?? s.price)}</div>
+                        <div className="text-[11px] text-slate-500">{s.emailCount ?? s.emails.length} × {inr(s.price)}</div>
+                      </td>
+                      <td className="td whitespace-nowrap">{fdate(s.renewalDate)}</td>
+                      <td className="td whitespace-nowrap">
+                        {isPaid ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
+                            <span className="h-2 w-2 rounded-full bg-emerald-500" />Paid
+                          </span>
+                        ) : isPendingVerify ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                            <span className="h-2 w-2 rounded-full bg-amber-500" />Pending verify
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300">
+                            <span className="h-2 w-2 rounded-full bg-amber-500" />Pending
+                          </span>
+                        )}
+                      </td>
+                      <td className="td whitespace-nowrap" onClick={(e) => e.stopPropagation()}><button className="btn-ghost !px-2.5 !py-1" onClick={() => setCred(s)}>Open set</button></td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
       {pay && <PayModal total={total} ids={[...sel]} onClose={() => setPay(false)} onDone={() => { setPay(false); setSel(new Set()); toast('Payment submitted for admin verification'); reload(); }} />}
@@ -172,7 +253,7 @@ function PayModal({ ids, total, onClose, onDone }) {
       <form onSubmit={submit} className="space-y-3">
         {err && <div className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{err}</div>}
         <p className="text-sm">Paying for <b>{ids.length}</b> set(s): <b>{inr(total)}</b>. Choose the start date for the month you are paying for.</p>
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div>
             <label className="label">From date (billing month)</label>
             <input className="input" type="date" required value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} />
@@ -280,7 +361,7 @@ function BuyerSetModal({ set, highlight = '', onClose, onReload }) {
 
   const submitAddEmails = async (e) => {
     e.preventDefault();
-    const parsed = addEmailsText.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const parsed = String(addEmailsText || '').replace(/[\r\u2028\u2029]/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
       const i = l.indexOf(',');
       return i === -1 ? { email: l } : { email: l.slice(0, i).trim(), credential: l.slice(i + 1).trim() || undefined };
     });
@@ -301,8 +382,8 @@ function BuyerSetModal({ set, highlight = '', onClose, onReload }) {
 
   return (
     <Modal title={`${set.inventoryCode} · ${set.service}`} onClose={onClose} width="max-w-3xl">
-      <div className="max-h-[78vh] space-y-4 overflow-y-auto pr-1">
-        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-2.5 text-xs sm:gap-3 sm:p-3 sm:text-sm dark:bg-slate-800/60">
           <Badge value={set.status} />
           {editingPrice ? (
             <form onSubmit={savePrice} className="flex items-center gap-1.5">
@@ -400,22 +481,25 @@ function BuyerSetModal({ set, highlight = '', onClose, onReload }) {
               const full = pw ? `${item.email} | ${pw}` : item.email;
               const isMatch = Boolean(highlight && item.email.toLowerCase().includes(highlight));
               return (
-                <div key={item.id} className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm ${isMatch ? 'bg-indigo-50/80 dark:bg-indigo-500/15' : ''}`}>
-                  <div className="min-w-0 flex-1">
-                    <span className="mr-2 text-xs text-slate-400">{idx + 1}.</span>
-                    <span className="font-mono text-xs">{item.email}</span>
+                <div
+                  key={item.id}
+                  className={`flex flex-col gap-2 px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between ${isMatch ? 'bg-indigo-50/80 dark:bg-indigo-500/15' : ''}`}
+                >
+                  <div className="min-w-0 flex-1 break-all leading-relaxed">
+                    <span className="mr-1.5 text-xs text-slate-400">{idx + 1}.</span>
+                    <span className="whitespace-pre-line font-mono text-xs text-slate-800 dark:text-slate-100">{item.email}</span>
                     {item.recentlyReplaced && (
-                      <span className="ml-2 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                      <span className="ml-2 inline-block rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
                         Replaced
                       </span>
                     )}
                     {creds && (
-                      <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      <span className="ml-2 inline-block rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                         {pw || 'no password'}
                       </span>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex flex-wrap items-center justify-end gap-1 sm:shrink-0">
                     <button className="btn-ghost !p-1.5" title="Copy" onClick={() => copy(full, item.id)}>
                       {copied === item.id ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                     </button>
@@ -462,7 +546,7 @@ function BuyerSetModal({ set, highlight = '', onClose, onReload }) {
                   </span>
                   <span className="text-sm font-bold text-indigo-700 dark:text-indigo-300">{inr(totalPay)}</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div>
                     <label className="label">From date</label>
                     <input className="input" type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value)} />
@@ -531,18 +615,38 @@ export function BuyerPayments() {
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">Payment history</h1>
-      <div className="card overflow-x-auto">
+      <div className="card overflow-hidden">
         {data.items.length === 0 ? <Empty title="No payments yet" /> : (
           <>
-            <table className="w-full">
-              <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">Payment</th><th className="th">Sets</th><th className="th">Amount</th><th className="th">Status</th><th className="th">Submitted</th></tr></thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {data.items.map((p) => (
-                  <tr key={p.id}><td className="td font-mono">{p.paymentCode}</td><td className="td text-xs">{p.sets.map((s) => s.inventoryCode).join(', ')}</td><td className="td">{inr(p.amount)}</td>
-                    <td className="td"><Badge value={p.status} />{p.rejectReason && <div className="text-xs text-slate-500">{p.rejectReason}</div>}</td><td className="td text-xs">{fdt(p.createdAt)}</td></tr>
-                ))}
-              </tbody>
-            </table>
+            {/* Mobile cards */}
+            <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
+              {data.items.map((p) => (
+                <div key={p.id} className="space-y-1.5 p-3.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">{p.paymentCode}</span>
+                    <Badge value={p.status} />
+                  </div>
+                  <div className="text-slate-500">Sets: <span className="font-mono text-slate-700 dark:text-slate-200">{p.sets.map((s) => s.inventoryCode).join(', ')}</span></div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">{inr(p.amount)}</span>
+                    <span className="text-slate-400">{fdt(p.createdAt)}</span>
+                  </div>
+                  {p.rejectReason && <div className="rounded bg-rose-50 px-2 py-1 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{p.rejectReason}</div>}
+                </div>
+              ))}
+            </div>
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full">
+                <thead><tr className="border-b border-slate-200 dark:border-slate-800"><th className="th">Payment</th><th className="th">Sets</th><th className="th">Amount</th><th className="th">Status</th><th className="th">Submitted</th></tr></thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {data.items.map((p) => (
+                    <tr key={p.id}><td className="td whitespace-nowrap font-mono">{p.paymentCode}</td><td className="td text-xs">{p.sets.map((s) => s.inventoryCode).join(', ')}</td><td className="td whitespace-nowrap">{inr(p.amount)}</td>
+                      <td className="td"><Badge value={p.status} />{p.rejectReason && <div className="text-xs text-slate-500">{p.rejectReason}</div>}</td><td className="td whitespace-nowrap text-xs">{fdt(p.createdAt)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <Pager page={data.page} limit={data.limit} total={data.total} onPage={setPage} />
           </>
         )}

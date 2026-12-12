@@ -162,13 +162,13 @@ export default function AdminReportedEmails() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold">Hold / Wipe / Remove</h1>
-          <p className="text-xs text-slate-500">Grouped by Date → Buyer → Set. Click any set name to view its reported emails.</p>
+          <h1 className="text-lg font-semibold sm:text-xl">Hold / Wipe / Remove</h1>
+          <p className="text-xs text-slate-500">Grouped by Date → Buyer → Set. Tap any set name to view its reported emails.</p>
         </div>
         <input
-          className="input !w-64"
+          className="input sm:!w-64"
           placeholder="Search email, set no., buyer"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -245,7 +245,7 @@ export default function AdminReportedEmails() {
                                       <div className="divide-y divide-slate-100 border-t border-slate-200 dark:divide-slate-800 dark:border-slate-800">
                                         {setGroup.items.map((item) => (
                                           <div key={item.id} className="space-y-1.5 px-3 py-2 text-xs">
-                                            <div className="truncate font-mono font-medium" title={item.email}>{item.email}</div>
+                                            <div className="break-all font-mono font-medium" title={item.email}>{item.email}</div>
                                             <div className="text-[11px] text-slate-500">
                                               Reported: <strong className="font-semibold text-slate-800 dark:text-slate-100">{fdt(item.reportedAt)}</strong>
                                             </div>

@@ -73,10 +73,34 @@ const present = ({ assignments, items, ...i }) => {
 
 const encItem = (e) => ({ email: e.email, ...(e.credential ? encryptSecret(e.credential) : {}) });
 
-/** De-duplicate emails inside one set (case-insensitive). */
+/** Normalize pasted multi-line/Unicode-line-separator blocks & de-duplicate emails inside one set (case-insensitive). */
 const uniqEmails = (emails) => {
+  const expanded = [];
+  for (const e of emails) {
+    const parts = String(e.email || '')
+      .split(/[\r\n\u2028\u2029]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length <= 1) {
+      if (parts[0]) expanded.push({ email: parts[0], credential: e.credential });
+    } else {
+      for (const line of parts) {
+        const idx = line.indexOf(',');
+        expanded.push(
+          idx === -1
+            ? { email: line, credential: e.credential }
+            : { email: line.slice(0, idx).trim(), credential: line.slice(idx + 1).trim() || e.credential },
+        );
+      }
+    }
+  }
   const seen = new Set();
-  return emails.filter((e) => { const k = e.email.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  return expanded.filter((e) => {
+    const k = e.email.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 };
 
 /** An email may live in only one non-deleted set per service. */

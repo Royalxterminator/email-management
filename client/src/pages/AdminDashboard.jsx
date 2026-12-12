@@ -76,7 +76,12 @@ export default function AdminDashboard() {
         <h2 className="mb-3 text-sm font-semibold">Recent activity</h2>
         {d.recentActivity.length === 0 ? <Empty /> : (
           <ul className="space-y-1.5 text-sm">
-            {d.recentActivity.map((a) => <li key={a.id} className="flex justify-between"><span>{a.action.replaceAll('_', ' ').toLowerCase()} <span className="text-slate-500">by {a.actor?.username ?? 'system'}</span></span><span className="text-xs text-slate-500">{fdt(a.createdAt)}</span></li>)}
+            {d.recentActivity.map((a) => (
+              <li key={a.id} className="flex flex-col gap-0.5 sm:flex-row sm:justify-between sm:gap-2">
+                <span>{a.action.replaceAll('_', ' ').toLowerCase()} <span className="text-slate-500">by {a.actor?.username ?? 'system'}</span></span>
+                <span className="shrink-0 text-xs text-slate-500">{fdt(a.createdAt)}</span>
+              </li>
+            ))}
           </ul>
         )}
       </div>
@@ -204,7 +209,7 @@ function PendingVerificationModal({ onClose, onChanged }) {
 
   return (
     <Modal title="Pending verification" onClose={onClose} width="max-w-2xl">
-      <div className="max-h-[75vh] space-y-3 overflow-y-auto pr-1">
+      <div className="space-y-3">
         {items.length > 1 && (
           <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60">
             <span>{items.length} pending payment request(s)</span>
@@ -219,7 +224,7 @@ function PendingVerificationModal({ onClose, onChanged }) {
         ) : (
           <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
             {items.map((p) => (
-              <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
+              <div key={p.id} className="flex flex-col gap-2.5 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold">{p.buyer.name}</span>
@@ -249,7 +254,7 @@ function PendingVerificationModal({ onClose, onChanged }) {
                     </div>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center justify-end gap-1.5">
                   <button
                     className="btn-primary !px-2.5 !py-1 text-xs"
                     disabled={busyId === p.id || verifyingAll}
